@@ -1,0 +1,42 @@
+# CinemaAI pipeline configuration — nothing below is hard-coded in source.
+run:
+  output_dir: "runs"                 # per-run artifacts land in runs/<run_id>/
+
+iteration_limits:                    # loop guards (per pipeline stage)
+  critique_revisions: 2              # Creative may be revised at most N times on Critique failure
+  qa_regenerations: 2                # per-shot image regenerations before escalation
+  story_revisions: 2                 # Story Architect self-check retries
+  same_tier_retries: 1               # LLM retry at same tier before tier escalation
+
+thresholds:
+  critique_pass: "pass_with_notes"   # minimum Critique recommendation to advance: pass | pass_with_notes
+  qa_min_pass_ratio: 1.0             # fraction of QA checks that must pass per shot (1.0 = all)
+  min_storyboard_shots: 8            # MVP floor (production standard is 20; configurable)
+  ekg_points: 10                     # Emotional EKG resolution
+  ekg_peak_window: [0.70, 0.90]      # peak intensity must land in this runtime fraction
+
+budget:
+  enforce: false                     # true -> raise BudgetExceeded; false -> warn + continue
+  max_run_gbp: 25.00                 # ceiling per pipeline run (per enforce)
+  warn_at_fraction: 0.8
+  usd_to_gbp: 0.79                   # refresh periodically
+
+models:                              # tier -> concrete model (swap without code changes)
+  tiers:
+    TINY:   "claude-haiku-4-5-20251001"
+    MEDIUM: "claude-sonnet-4-6"
+    LARGE:  "claude-opus-4-8"
+  agent_tiers:                       # per agent-spec model tiers
+    strategy: LARGE
+    creative: LARGE
+    story: LARGE
+    critique: LARGE
+    image_director: MEDIUM
+    visual_qa: MEDIUM
+  max_output_tokens: 4096
+
+images:
+  provider: "gpt_image"              # gpt_image | mock
+  model: "gpt-image-v2-text-to-image"
+  variations_per_shot: 1             # MVP; production standard is 3 (triplet review)
+  est_cost_usd_per_image: 0.06       # estimate; actuals recorded when the API reports them

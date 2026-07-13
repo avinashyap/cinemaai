@@ -1,0 +1,13 @@
+project: ORBIT Demo
+objective: >
+  Produce a 60-second cinematic proof-of-concept film demonstrating that
+  AI-native production can deliver character-consistent, emotionally precise
+  brand cinema for enterprise SaaS buyers.
+client:
+  name: CinemaAI (internal)
+  industry: ai
+audience: CMOs and VPs of Marketing at Series B-C SaaS companies
+business_goal: Win first two £50K+ signature engagements from portfolio proof
+constraints:
+  runtime_seconds: 60
+  aspect_ratios: ["16:9", "9:16"]
