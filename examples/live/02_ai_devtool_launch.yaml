@@ -1,0 +1,25 @@
+project: Kernel Runtime Launch
+client_name: Kernel
+industry: AI infrastructure / developer tools
+objective: >
+  A 45-second launch film for a new inference runtime, aimed at senior engineers
+  who are exhausted by AI marketing and reflexively distrust it.
+product_or_service: >
+  An open-core inference runtime that cuts LLM serving costs by routing requests
+  across model tiers automatically. Developers install it in one line.
+audience_hint: >
+  Staff and principal engineers, infra leads. Allergic to hype. Read the docs
+  before the landing page. Will screenshot a bad claim and post it.
+business_goal: >
+  10,000 GitHub stars and 500 production installs within 60 days of launch.
+known_competitors:
+  - vLLM
+  - Together AI
+  - Roll-your-own routing
+constraints:
+  runtime_seconds: 45
+  aspect_ratios: ["16:9"]
+  must_not: ["use the phrase 'game-changing'", "show fake terminal output"]
+sources:
+  - label: Founder voice
+    note: "The founder's line: 'we did not build this to disrupt anything. We built it because our own bill was insane.'"

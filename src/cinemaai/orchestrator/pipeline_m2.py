@@ -16,9 +16,11 @@ from typing import Callable
 
 from pydantic import BaseModel
 
+from ..agents.adaptive_research import AdaptiveResearch, ResearchOutcome
 from ..agents.base import AgentExecutionError
-from ..agents.research_service import EvidencePack, ResearchService
+from ..agents.research_service import ResearchService
 from ..agents.roster import (CreativeAgent, CritiqueAgent, ResearchAgent,
+                             ResearchAssessorAgent, ResearchPlannerAgent,
                              StrategyAgent)
 from ..contracts import payloads as P
 from ..contracts.brief import ClientBrief
@@ -27,6 +29,7 @@ from ..contracts.envelope import Brief, Constraints, ProjectRef
 from ..contracts.research import ResearchDossier
 from ..core.config import Config
 from ..core.costs import CostLedger
+from ..observability.knowledge import KnowledgeRegistry
 from ..observability.metrics import MetricsCollector
 from ..observability.prompts import PromptRegistry
 from ..observability.trace import AgentStep, ExecutionTrace, StepStatus
@@ -54,6 +57,8 @@ class M2Pipeline:
 
     STAGE_ARTIFACTS = {
         "brief": "artifacts/00_client_brief.json",
+        "research_plan": "artifacts/01a_research_plan.json",
+        "research_assessment": "artifacts/01b_research_assessment.json",
         "research": "artifacts/01_research_dossier.json",
         "strategy": "artifacts/02_marketing_strategy.json",
         "creative": "artifacts/03_creative_concept.json",
@@ -82,8 +87,16 @@ class M2Pipeline:
             pinned=config.prompt_versions(),
             default_version=config.get("prompts.default_version"))
 
+        knowledge = KnowledgeRegistry(
+            root=config.get("knowledge.root", "knowledge"),
+            pinned=config.get("knowledge.versions", {}) or {})
+        self._knowledge = knowledge
+        trace.config_snapshot["knowledge"] = self._knowledge_snapshot(knowledge)
+
         deps = dict(config=config, provider=self._providers.reasoning,
                     prompts=prompts, ledger=ledger, trace=trace)
+        planner_agent = ResearchPlannerAgent(**deps)
+        assessor_agent = ResearchAssessorAgent(**deps)
         research_agent = ResearchAgent(**deps)
         strategy_agent = StrategyAgent(**deps)
         creative_agent = CreativeAgent(**deps)
@@ -93,10 +106,14 @@ class M2Pipeline:
         self._persist("brief", client_brief)
 
         try:
+            service = ResearchService(config=config,
+                                      provider=self._providers.search,
+                                      ledger=ledger, trace=trace)
+            adaptive = AdaptiveResearch(
+                config=config, planner=planner_agent, assessor=assessor_agent,
+                service=service)
             dossier = self._stage_research(
-                research_agent, project, client_brief,
-                ResearchService(config=config, provider=self._providers.search,
-                                ledger=ledger, trace=trace))
+                research_agent, project, client_brief, adaptive)
             strategy = self._stage_strategy(
                 strategy_agent, project, client_brief, dossier)
             concept, critique, revisions = self._stage_creative_critique(
@@ -127,27 +144,54 @@ class M2Pipeline:
     # ---------------------------------------------------------------- stages
     def _stage_research(self, agent: ResearchAgent, project: ProjectRef,
                         client_brief: ClientBrief,
-                        service: ResearchService) -> ResearchDossier:
-        self._emit("research", "start",
-                   f"search {'enabled: ' + service._provider.name if service.enabled else 'disabled'}")
-        evidence = service.gather(self._search_plan(client_brief))
-        if evidence.enabled:
+                        adaptive: AdaptiveResearch) -> ResearchDossier:
+        """Adaptive research: the agent plans its own searches, assesses source
+        credibility, and decides when the evidence is sufficient."""
+        self._emit("research", "planning")
+        outcome = adaptive.run(client_brief, project)
+        self._persist("research_plan", outcome.plan)
+        self._record_prompt(outcome.steps[0])
+        self._emit("research", "plan",
+                   f"{len(outcome.plan.gaps)} gap(s), "
+                   f"{len(outcome.plan.queries)} planned query(ies)")
+
+        # every trace step must point at the artifact it produced
+        for step in outcome.steps:
+            if step.agent == "research_plan":
+                step.output_artifact = self.STAGE_ARTIFACTS["research_plan"]
+            elif step.agent == "research_assess":
+                step.output_artifact = self.STAGE_ARTIFACTS["research_assessment"]
+                self._record_prompt(step)
+
+        if outcome.assessments:
+            self._persist("research_assessment", outcome.assessments[-1])
+        if outcome.evidence.enabled:
             self._emit("research", "evidence",
-                       f"{len(evidence.allowed_urls)} sources from "
-                       f"{len(evidence.results)} queries"
-                       + (f" ({evidence.budget_note})" if evidence.budget_note else ""))
+                       f"{outcome.rounds} round(s), "
+                       f"{len(outcome.evidence.allowed_urls)} source(s), "
+                       f"{len(outcome.credible_urls)} judged credible — "
+                       f"{outcome.stopped_because}")
+        else:
+            self._emit("research", "evidence", outcome.stopped_because)
 
         brief = self._brief(
             "research", project,
-            objective=("Produce the Research Dossier: company, product, market, "
-                       "competitors, positioning, audience, existing advertising, "
+            objective=("Synthesise the gathered evidence into the Research "
+                       "Dossier: company, product, market, competitors, "
+                       "positioning, audience, existing advertising, "
                        "emotional opportunities"),
             context={"client_brief": client_brief.model_dump(),
-                     "search_enabled": evidence.enabled,
-                     "search_provider": evidence.provider,
-                     "search_results": evidence.as_context(),
-                     "allowed_source_urls": sorted(evidence.allowed_urls),
-                     "budget_note": evidence.budget_note},
+                     "research_plan": outcome.plan.model_dump(),
+                     "search_enabled": outcome.evidence.enabled,
+                     "search_provider": outcome.evidence.provider,
+                     "search_results": outcome.evidence.as_context(),
+                     "allowed_source_urls": sorted(outcome.evidence.allowed_urls),
+                     "credible_source_urls": sorted(outcome.credible_urls),
+                     "source_assessments": [
+                         s.model_dump()
+                         for a in outcome.assessments for s in a.sources],
+                     "open_gaps": outcome.open_gaps,
+                     "research_stopped_because": outcome.stopped_because},
             gate="research_gate",
             required="ResearchDossier JSON")
 
@@ -155,7 +199,8 @@ class M2Pipeline:
         assert isinstance(dossier, ResearchDossier)
         self._record_prompt(step)
 
-        violations = agent.validate_citations(dossier, evidence.allowed_urls)
+        violations = agent.validate_citations(
+            dossier, outcome.evidence.allowed_urls)
         if violations:
             step.status = StepStatus.REJECTED
             step.notes = "; ".join(violations[:3])
@@ -171,6 +216,20 @@ class M2Pipeline:
                    f"confidence {dossier.confidence:.2f} · "
                    f"provenance {dossier.provenance_counts()}")
         return dossier
+
+    @staticmethod
+    def _knowledge_snapshot(knowledge: KnowledgeRegistry) -> dict:
+        """Record which standards version governed this run."""
+        snapshot: dict[str, dict] = {}
+        for doc_id in knowledge.available():
+            try:
+                document = knowledge.load(doc_id)
+            except Exception:                      # noqa: BLE001 - optional docs
+                continue
+            snapshot[doc_id] = {"version": document.version,
+                                "content_hash": document.content_hash,
+                                "lines": document.line_count}
+        return snapshot
 
     def _stage_strategy(self, agent: StrategyAgent, project: ProjectRef,
                         client_brief: ClientBrief,
@@ -252,7 +311,8 @@ class M2Pipeline:
             self._persist_step_artifact("critique", critique, critique_step,
                                         suffix=f"_a{attempt}")
 
-            if critique.recommendation.value in acceptable:
+            bar_failure = self._quality_bar_failure(critique)
+            if critique.recommendation.value in acceptable and not bar_failure:
                 creative_step.status = StepStatus.APPROVED
                 creative_step.human_approved = None
                 self._persist_step_artifact("creative", concept, creative_step,
@@ -266,7 +326,11 @@ class M2Pipeline:
 
             creative_step.status = StepStatus.REJECTED
             blocking = critique.blocking_findings
-            creative_step.notes = f"{len(blocking)} blocking findings"
+            if bar_failure:
+                self._emit("critique", "quality_bar", bar_failure)
+                creative_step.notes = bar_failure
+            else:
+                creative_step.notes = f"{len(blocking)} blocking findings"
             self._persist_step_artifact("creative", concept, creative_step,
                                         suffix=f"_a{attempt}")
             findings_context = [f.model_dump() for f in blocking]
@@ -317,6 +381,22 @@ class M2Pipeline:
             raise PipelineHalt("Strategy gate failed: " + "; ".join(failures))
         step.status = StepStatus.APPROVED
 
+    def _quality_bar_failure(self, critique: P.CritiqueOutput) -> str:
+        """Config-driven scorecard bar, enforced independently of the agent's
+        own verdict. A critique that says 'pass' while scoring 3/10 on
+        originality does not get to pass."""
+        thresholds = self._config.thresholds
+        min_mean = float(thresholds.get("critique_min_mean_score", 0.0))
+        min_any = int(thresholds.get("critique_min_any_score", 0))
+        if not (min_mean or min_any):
+            return ""
+        if critique.meets_bar(min_mean=min_mean, min_any=min_any):
+            return ""
+        weakest, score = critique.scores.weakest
+        return (f"quality bar not met: mean {critique.scores.mean:.1f} "
+                f"(min {min_mean}), weakest '{weakest}' at {score} "
+                f"(min {min_any})")
+
     def _precheck_creative(self, concept: P.CreativeOutput) -> list[dict]:
         """Deterministic checks run before spending a critique call."""
         minimum = self._config.thresholds.get("min_storyboard_shots", 8)
@@ -330,18 +410,6 @@ class M2Pipeline:
         return []
 
     # ------------------------------------------------------------ persistence
-    def _search_plan(self, client_brief: ClientBrief) -> list[str]:
-        """Queries the Research Agent needs answered. Bounded by config limits
-        inside ResearchService."""
-        client = client_brief.client_name
-        plan = [f"{client} company overview",
-                f"{client} {client_brief.product_or_service} product",
-                f"{client} competitors {client_brief.industry}",
-                f"{client} advertising campaign"]
-        plan += [f"{name} positioning" for name in client_brief.known_competitors[:2]]
-        plan.append(f"{client_brief.industry} market trends 2026")
-        return plan
-
     def _brief(self, to: str, project: ProjectRef, *, objective: str,
                context: dict, gate: str, required: str,
                constraints: Constraints | None = None) -> Brief:

@@ -1,0 +1,30 @@
+project: Halden Security Rebrand
+client_name: Halden
+industry: Cybersecurity — identity threat detection
+objective: >
+  A 90-second brand film to relaunch a 9-year-old security company that is
+  perceived as competent but invisible. Everyone who uses it renews; almost
+  nobody has heard of it.
+product_or_service: >
+  Identity threat detection and response. Catches credential misuse inside the
+  network that perimeter tools miss.
+audience_hint: >
+  CISOs at regulated enterprises. Deeply cynical about security marketing, which
+  they consider fear-based and dishonest. They have seen every hooded-hacker ad.
+business_goal: >
+  Enter the consideration set — measured in inbound RFP invitations, currently
+  near zero despite 94% net revenue retention.
+known_competitors:
+  - CrowdStrike
+  - Okta ITP
+  - Silverfort
+constraints:
+  runtime_seconds: 90
+  aspect_ratios: ["16:9", "1:1"]
+  must_not: ["hooded hacker imagery", "fear-based scare tactics", "green terminal text"]
+sources:
+  - label: Customer quote
+    note: "A customer said: 'Halden is the only security vendor that has never once made me feel stupid.'"
+documents:
+  - name: retention.txt
+    content: "94% net revenue retention. 0.4% unaided brand awareness. The product is not the problem."

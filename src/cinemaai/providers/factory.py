@@ -99,8 +99,14 @@ def build_providers(config: Config, *, run_dir: Path,
                 f"(known: static, {', '.join(SEARCH_REGISTRY)})")
 
     if search.enabled and config.get("search.cache.enabled", True):
-        search = CachingSearchProvider(
-            search, run_dir.parent / "_search_cache" / run_dir.name.split("-")[0])
+        cache = CachingSearchProvider(
+            search,
+            cache_dir=run_dir.parent / "_search_cache" / run_dir.name.split("-")[0],
+            ttl_seconds=config.get("search.cache.ttl_seconds", 0),
+            force_refresh=config.get("search.cache.force_refresh", False))
+        if config.get("search.cache.purge_expired_on_start", True):
+            cache.purge_expired()
+        search = cache
 
     # --- storage ----------------------------------------------------------
     storage_name = config.get("providers.storage", "local")

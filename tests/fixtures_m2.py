@@ -261,3 +261,101 @@ CLIENT_BRIEF = {
                    "content": "Generation is cheap."}],
     "sources": [{"label": "Thesis", "note": "FRAMEWORKS > RENDERS"}],
 }
+
+
+# ------------------------------------------------- adaptive research (M3.0)
+RESEARCH_PLAN = {
+    "known_from_brief": ["Target is Series B-C SaaS CMOs",
+                         "Positioning thesis: FRAMEWORKS > RENDERS"],
+    "gaps": [
+        {"gap": "Who the three nearest competitors actually are and how they "
+                "position", "why_it_matters": "Positioning needs whitespace",
+         "priority": "critical"},
+        {"gap": "What the category's existing advertising actually looks like",
+         "why_it_matters": "Creative must avoid category clichés",
+         "priority": "important"},
+    ],
+    "queries": [
+        {"query": "AI brand film agency competitors 2026",
+         "targets_gap": "Who the three nearest competitors actually are and how "
+                        "they position",
+         "priority": "critical", "rationale": "Establish the competitive set"},
+        {"query": "B2B SaaS brand video advertising trends",
+         "targets_gap": "What the category's existing advertising actually "
+                        "looks like",
+         "priority": "important", "rationale": "Surface category conventions"},
+    ],
+    "stop_condition": "Competitive set named and category advertising patterns "
+                      "identified with at least two credible sources",
+    "confidence": 0.6,
+}
+
+RESEARCH_PLAN_OFFLINE = {**RESEARCH_PLAN, "queries": [], "confidence": 0.4}
+
+ASSESS_SUFFICIENT = {
+    "sufficient": True,
+    "reasoning": "The competitive set is named and category patterns are "
+                 "corroborated by two credible sources. Stop condition met.",
+    "sources": [
+        {"url": "https://example.com/cinemaai-overview",
+         "credibility": "primary", "useful": True,
+         "reason": "First-party company description"},
+        {"url": "https://example.com/b2b-brand-video-2026",
+         "credibility": "reputable", "useful": True,
+         "reason": "Established industry research"},
+    ],
+    "remaining_gaps": [],
+    "follow_up_queries": [],
+    "confidence": 0.8,
+}
+
+ASSESS_INSUFFICIENT = {
+    "sufficient": False,
+    "reasoning": "The competitive set remains unestablished; the returned "
+                 "sources describe the client, not its competitors.",
+    "sources": [
+        {"url": "https://example.com/cinemaai-overview",
+         "credibility": "primary", "useful": True, "reason": "First-party"},
+        {"url": "https://example.com/b2b-brand-video-2026",
+         "credibility": "secondary", "useful": False,
+         "reason": "Syndicated aggregator, unattributable"},
+    ],
+    "remaining_gaps": [
+        {"gap": "Competitor positioning", "why_it_matters": "Whitespace",
+         "priority": "critical"}],
+    "follow_up_queries": [
+        {"query": "cinematic AI production studio pricing enterprise",
+         "targets_gap": "Competitor positioning", "priority": "critical",
+         "rationale": "Attack the gap from the pricing angle instead"}],
+    "confidence": 0.5,
+}
+
+SCORES_STRONG = {"originality": 8, "emotional_impact": 8, "brand_alignment": 8,
+                 "strategic_accuracy": 8, "clarity": 7, "memorability": 8,
+                 "differentiation": 7, "story_strength": 8, "execution_risk": 6}
+SCORES_WEAK = {"originality": 2, "emotional_impact": 3, "brand_alignment": 4,
+               "strategic_accuracy": 3, "clarity": 6, "memorability": 2,
+               "differentiation": 2, "story_strength": 3, "execution_risk": 7}
+SCORES_MEDIOCRE = {"originality": 5, "emotional_impact": 5, "brand_alignment": 5,
+                   "strategic_accuracy": 5, "clarity": 6, "memorability": 5,
+                   "differentiation": 5, "story_strength": 5, "execution_risk": 6}
+
+CRITIQUE_FAIL = {**CRITIQUE_FAIL, "scores": SCORES_WEAK}
+CRITIQUE_PASS = {**CRITIQUE_PASS, "scores": SCORES_STRONG}
+# Verdict says pass, but the scorecard is mediocre: the config bar must reject.
+CRITIQUE_PASS_BUT_MEDIOCRE = {**CRITIQUE_PASS, "scores": SCORES_MEDIOCRE}
+
+M2_FIXTURES = {
+    "research_plan": RESEARCH_PLAN_OFFLINE,
+    "research_assess": ASSESS_SUFFICIENT,
+    "research": DOSSIER_OFFLINE,
+    "strategy": STRATEGY,
+    "creative": [CREATIVE_FAIL, CREATIVE_PASS],
+    "critique": [CRITIQUE_FAIL, CRITIQUE_PASS],
+}
+
+M3_SEARCH_FIXTURES = {
+    **M2_FIXTURES,
+    "research_plan": RESEARCH_PLAN,
+    "research": DOSSIER_WITH_SEARCH,
+}

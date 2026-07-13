@@ -83,3 +83,50 @@ Format: Decision · Reason · Alternatives · Trade-offs · Date · Version
 - **Trade-offs:** partial artifacts on disk from failed runs; the trace status
   (`halted`) disambiguates.
 - **Date:** 2026-07-13 · **Version:** 0.2.0
+
+## D-009 — Adaptive research replaces the template search plan
+- **Decision:** three model calls per research stage (PLAN → ASSESS → SYNTHESISE),
+  with the agent designing its own queries and deciding when evidence suffices.
+- **Reason:** a template plan asks the same six questions regardless of what the
+  brief already answers, wasting queries on the known and missing the unknown.
+- **Alternatives:** keep the template (cheap, dumb); a single call that plans and
+  synthesises together (cheaper, but the agent cannot react to what came back).
+- **Trade-offs:** +1 to +2 LLM calls per run (~15–25% research cost). The assess
+  loop could spin, so it is bounded by `research.max_rounds`; on exhaustion the
+  agent must write the dossier with what it has and carry gaps forward.
+- **Date:** 2026-07-13 · **Version:** 0.3.0 · **Approved by:** Avinashya
+
+## D-010 — Quality bar is enforced independently of the critic's verdict
+- **Decision:** `thresholds.critique_min_mean_score` / `critique_min_any_score`
+  are checked by the orchestrator. A critique that returns `pass` while scoring
+  3/10 on originality is overruled.
+- **Reason:** the instruction "do not optimise for approval rate" cannot be
+  enforced by prompt alone. An agreeable model will still agree. The bar makes
+  agreeableness structurally insufficient.
+- **Alternatives:** trust the prompt (the M2 approach — unproven); a second
+  critic to critique the critic (expensive, and turtles all the way down).
+- **Trade-offs:** a genuinely strong concept that scores modestly on one
+  dimension gets sent back. Both thresholds are configurable and can be zeroed.
+- **Date:** 2026-07-13 · **Version:** 0.3.0
+
+## D-011 — Knowledge documents ingested verbatim; extraction by section
+- **Decision:** standards are stored byte-identical as `knowledge/<doc>/vX.Y.md`.
+  Agents load slices via `extract(keywords)`, matching headings AND body text.
+- **Reason:** the documents are the single source of truth and must not be
+  paraphrased by code. But Creative Standards alone is 1,448 lines (~65K chars);
+  loading it whole into every agent call would dominate the context budget.
+- **Alternatives:** summarise into agent prompts (violates single-source-of-truth
+  and rots on every update); load whole (wasteful, dilutes attention).
+- **Trade-offs:** keyword extraction can select too much (it degrades to the full
+  document when nothing matches — deliberately, so a bad keyword never leaves an
+  agent with *no* standards).
+- **Date:** 2026-07-13 · **Version:** 0.3.0
+
+## D-012 — Validation isolates each brief
+- **Decision:** a brief that halts or errors is recorded and the run continues.
+- **Reason:** a validation pass that stops at the first halt tells you about one
+  brief. One that completes tells you whether the failure is a pattern.
+- **Trade-offs:** a systematically broken config burns API spend across all five
+  briefs before you see the problem. Mitigated by `budget.enforce` and by the
+  advice to trial one brief first.
+- **Date:** 2026-07-13 · **Version:** 0.3.0

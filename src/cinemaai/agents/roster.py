@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from ..contracts import payloads as P
 from ..contracts.research import Provenance, ResearchDossier
+from ..contracts.research_plan import ResearchAssessment, ResearchPlan
 from .base import Agent, AgentExecutionError
 
 
@@ -41,6 +42,18 @@ class ResearchAgent(Agent):
         return violations
 
 
+class ResearchPlannerAgent(Agent):
+    """PLAN call: the agent designs its own search strategy (Improvement 3)."""
+    name = "research_plan"
+    payload_model = ResearchPlan
+
+
+class ResearchAssessorAgent(Agent):
+    """ASSESS call: judges source credibility and evidence sufficiency."""
+    name = "research_assess"
+    payload_model = ResearchAssessment
+
+
 class StrategyAgent(Agent):
     """Consumes the Research Dossier; produces positioning + creative brief."""
     name = "strategy"
@@ -59,12 +72,17 @@ class CritiqueAgent(Agent):
     payload_model = P.CritiqueOutput
 
 
-M2_ROSTER: dict[str, type[Agent]] = {
+ROSTER: dict[str, type[Agent]] = {
+    "research_plan": ResearchPlannerAgent,
+    "research_assess": ResearchAssessorAgent,
     "research": ResearchAgent,
     "strategy": StrategyAgent,
     "creative": CreativeAgent,
     "critique": CritiqueAgent,
 }
 
-__all__ = ["Agent", "AgentExecutionError", "ResearchAgent", "StrategyAgent",
-           "CreativeAgent", "CritiqueAgent", "M2_ROSTER"]
+M2_ROSTER = ROSTER  # backwards-compatible alias
+
+__all__ = ["Agent", "AgentExecutionError", "ResearchAgent",
+           "ResearchPlannerAgent", "ResearchAssessorAgent", "StrategyAgent",
+           "CreativeAgent", "CritiqueAgent", "ROSTER", "M2_ROSTER"]

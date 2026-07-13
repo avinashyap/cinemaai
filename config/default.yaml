@@ -28,6 +28,25 @@ search:
     retry_backoff_s: 1.0
   cache:
     enabled: true            # per-project cache; a repeat query costs nothing
+    ttl_seconds: 604800      # 7 days. 0 = never expire. Stale entries are
+                             # refetched, never silently served.
+    force_refresh: false     # true = bypass reads, rewrite every entry
+    purge_expired_on_start: true
+
+# ----------------------------------------------------------------- research
+# Adaptive research: the agent plans its own searches and decides when the
+# evidence is sufficient (M3.0 Improvement 3).
+research:
+  max_rounds: 2              # plan -> search -> assess -> re-search cycles
+
+# --------------------------------------------------------------- knowledge
+# Versioned reference documents. Single source of truth for standards.
+# Updating a standard = drop in a new vX.Y.md. No agent code changes.
+knowledge:
+  root: "knowledge"
+  versions:
+    creative_standards: null       # null -> highest version on disk
+    production_standards: null
 
 # ------------------------------------------------------------------- models
 models:
@@ -36,6 +55,8 @@ models:
     MEDIUM: "claude-sonnet-4-6"
     LARGE: "claude-opus-4-8"
   agent_tiers:
+    research_plan: MEDIUM
+    research_assess: MEDIUM
     research: MEDIUM
     strategy: LARGE
     creative: LARGE
@@ -45,6 +66,8 @@ models:
     visual_qa: MEDIUM        # M4
   temperature:
     default: 0.7
+    research_plan: 0.4       # planning needs some divergence in query design
+    research_assess: 0.2     # credibility judgement should be consistent
     research: 0.3            # research should be sober
     strategy: 0.6
     creative: 0.9            # creative should reach
@@ -56,6 +79,8 @@ prompts:
   root: "src/cinemaai/agents/prompts"
   default_version: null      # null -> highest version on disk
   versions:                  # pin a specific version per agent
+    research_plan: null
+    research_assess: null
     research: null
     strategy: null
     creative: null
@@ -71,6 +96,11 @@ iteration_limits:
 # ----------------------------------------------------------------thresholds
 thresholds:
   critique_pass: "pass_with_notes"   # pass | pass_with_notes
+  # Scorecard bar, enforced independently of the critique agent's own verdict.
+  # A critique that says "pass" while scoring 3/10 on originality does not pass.
+  # Set both to 0 to disable. Raise these to demand better concepts.
+  critique_min_mean_score: 6.0       # mean across the nine dimensions
+  critique_min_any_score: 4          # no single dimension may fall below this
   min_agent_confidence: 0.0          # below this, a step is flagged low-confidence
   min_dossier_confidence: 0.0        # below this, halt before Strategy (0 = off)
   min_storyboard_shots: 8

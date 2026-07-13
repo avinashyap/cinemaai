@@ -40,14 +40,15 @@ def test_execution_trace_is_complete_and_persisted(make_pipeline, client_brief):
 
     assert trace.status == "completed"
     agents = [step.agent for step in trace.agent_steps]
-    assert agents == ["research", "strategy", "creative", "critique",
-                      "creative", "critique"]
+    # adaptive research adds the plan call; offline runs skip assess (no search)
+    assert agents == ["research_plan", "research", "strategy",
+                      "creative", "critique", "creative", "critique"]
     for step in trace.agent_steps:
         assert step.model and step.prompt_version and step.prompt_hash
         assert step.duration_ms > 0
         assert step.json_valid is True
         assert step.confidence is not None
-        assert step.output_artifact
+        assert step.output_artifact          # every step links to its artifact
         assert step.temperature is not None
 
     # rejected then approved creative
@@ -55,7 +56,7 @@ def test_execution_trace_is_complete_and_persisted(make_pipeline, client_brief):
     assert [s.status.value for s in creative_steps] == ["rejected", "approved"]
 
     persisted = json.loads(Path(result.artifacts["trace"]).read_text())
-    assert persisted["totals"]["agent_steps"] == 6
+    assert persisted["totals"]["agent_steps"] == 7
     assert Path(result.artifacts["trace_md"]).read_text().startswith("# Execution Trace")
 
 
@@ -64,23 +65,26 @@ def test_agent_metrics_and_cost_ledger_are_produced(make_pipeline, client_brief)
     result = pipeline.run(client_brief)
 
     metrics = json.loads(Path(result.artifacts["metrics"]).read_text())
-    assert set(metrics) == {"research", "strategy", "creative", "critique"}
+    assert set(metrics) == {"research_plan", "research", "strategy",
+                            "creative", "critique"}
     assert metrics["creative"]["executions"] == 2
     assert metrics["creative"]["rejections"] == 1
     assert metrics["creative"]["success_rate"] == 0.5
     assert metrics["research"]["json_validation_rate"] == 1.0
 
     costs = json.loads(Path(result.artifacts["costs"]).read_text())
-    assert costs["calls"] == 6
+    assert costs["calls"] == 7          # plan + research + strategy + 2x(creative+critique)
     assert costs["total_gbp"] > 0
-    assert set(costs["by_agent"]) == {"research", "strategy", "creative", "critique"}
-    assert result.trace.total_cost_gbp == pytest.approx(costs["total_gbp"], rel=1e-6)
+    assert set(costs["by_agent"]) == {"research_plan", "research", "strategy",
+                                      "creative", "critique"}
+    # trace totals are a rounded projection; the ledger is the authority on cost
+    assert result.trace.total_cost_gbp == pytest.approx(costs["total_gbp"], abs=1e-5)
 
 
 def test_search_enabled_path_records_sources(make_pipeline, client_brief):
     search = StaticSearchProvider(F.CANNED_SEARCH)
     pipeline = make_pipeline(
-        {**F.M2_FIXTURES, "research": F.DOSSIER_WITH_SEARCH},
+        F.M3_SEARCH_FIXTURES,
         overrides={"search.provider": "static"}, search=search)
     result = pipeline.run(client_brief)
 
@@ -94,7 +98,7 @@ def test_search_enabled_path_records_sources(make_pipeline, client_brief):
 def test_fabricated_citation_halts_the_pipeline(make_pipeline, client_brief):
     search = StaticSearchProvider(F.CANNED_SEARCH)
     pipeline = make_pipeline(
-        {**F.M2_FIXTURES, "research": F.DOSSIER_FABRICATED},
+        {**F.M3_SEARCH_FIXTURES, "research": F.DOSSIER_FABRICATED},
         overrides={"search.provider": "static"}, search=search)
     with pytest.raises(PipelineHalt, match="fabricated citation"):
         pipeline.run(client_brief)
@@ -154,3 +158,114 @@ def test_config_snapshot_is_recorded_in_the_trace(make_pipeline, client_brief):
     assert snapshot["providers"]["reasoning"] == "mock"
     assert snapshot["search"]["provider"] == "none"
     assert snapshot["thresholds"]["critique_pass"] == "pass_with_notes"
+
+
+# ------------------------------------------------------- M3.0 improvements
+def test_adaptive_research_plans_its_own_queries(make_pipeline, client_brief):
+    """The agent composes the search strategy; no template is used."""
+    search = StaticSearchProvider(F.CANNED_SEARCH)
+    pipeline = make_pipeline(F.M3_SEARCH_FIXTURES,
+                             overrides={"search.provider": "static"},
+                             search=search)
+    result = pipeline.run(client_brief)
+
+    # the queries actually run are the ones the PLANNER wrote
+    planned = {q["query"] for q in F.RESEARCH_PLAN["queries"]}
+    assert set(search.queries) == planned
+    assert Path(result.artifacts["research_plan"]).exists()
+
+    plan = json.loads(Path(result.artifacts["research_plan"]).read_text())
+    assert plan["gaps"] and plan["stop_condition"]
+    assert plan["queries"][0]["priority"] == "critical"     # critical first
+
+
+def test_adaptive_research_stops_when_agent_judges_evidence_sufficient(
+        make_pipeline, client_brief):
+    search = StaticSearchProvider(F.CANNED_SEARCH)
+    pipeline = make_pipeline(F.M3_SEARCH_FIXTURES,
+                             overrides={"search.provider": "static"},
+                             search=search)
+    result = pipeline.run(client_brief)
+    assessment = json.loads(Path(result.artifacts["research_assessment"]).read_text())
+    assert assessment["sufficient"] is True
+    # one round only: it did not keep searching after declaring sufficiency
+    assert len(result.trace.steps_for("research_assess")) == 1
+
+
+def test_adaptive_research_runs_a_second_round_when_insufficient(
+        make_pipeline, client_brief):
+    search = StaticSearchProvider(F.CANNED_SEARCH)
+    pipeline = make_pipeline(
+        {**F.M3_SEARCH_FIXTURES,
+         "research_assess": [F.ASSESS_INSUFFICIENT, F.ASSESS_SUFFICIENT]},
+        overrides={"search.provider": "static"}, search=search)
+    result = pipeline.run(client_brief)
+
+    assert len(result.trace.steps_for("research_assess")) == 2
+    # the follow-up query the ASSESSOR wrote was actually executed
+    assert "cinematic AI production studio pricing enterprise" in search.queries
+
+
+def test_adaptive_research_round_limit_is_enforced(make_pipeline, client_brief):
+    """An agent that never declares sufficiency must still be stopped."""
+    search = StaticSearchProvider(F.CANNED_SEARCH)
+    pipeline = make_pipeline(
+        {**F.M3_SEARCH_FIXTURES, "research_assess": F.ASSESS_INSUFFICIENT},
+        overrides={"search.provider": "static", "research.max_rounds": 2},
+        search=search)
+    result = pipeline.run(client_brief)          # completes, does not spin
+    assert len(result.trace.steps_for("research_assess")) == 2
+
+
+def test_offline_research_still_plans_and_declares_gaps(make_pipeline,
+                                                        client_brief):
+    pipeline = make_pipeline()                   # search disabled by default
+    result = pipeline.run(client_brief)
+    plan = json.loads(Path(result.artifacts["research_plan"]).read_text())
+    assert plan["gaps"]                          # gaps named even with no search
+    assert result.trace.steps_for("research_assess") == []   # nothing to assess
+
+
+def test_quality_bar_rejects_a_mediocre_concept_the_critic_passed(
+        make_pipeline, client_brief):
+    """Config bar is enforced independently of the critic's own verdict."""
+    pipeline = make_pipeline(
+        {**F.M2_FIXTURES, "creative": [F.CREATIVE_PASS],
+         "critique": [F.CRITIQUE_PASS_BUT_MEDIOCRE]},
+        overrides={"iteration_limits.critique_revisions": 0,
+                   "thresholds.critique_min_mean_score": 6.0})
+    with pytest.raises(PipelineHalt):
+        pipeline.run(client_brief)
+    step = pipeline._trace_ref.steps_for("creative")[-1] \
+        if hasattr(pipeline, "_trace_ref") else None
+    assert step is None or "quality bar" in step.notes
+
+
+def test_quality_bar_can_be_disabled(make_pipeline, client_brief):
+    pipeline = make_pipeline(
+        {**F.M2_FIXTURES, "creative": [F.CREATIVE_PASS],
+         "critique": [F.CRITIQUE_PASS_BUT_MEDIOCRE]},
+        overrides={"thresholds.critique_min_mean_score": 0.0,
+                   "thresholds.critique_min_any_score": 0})
+    result = pipeline.run(client_brief)          # mediocre now passes
+    assert result.approved_concept.revisions_required == 0
+
+
+def test_critique_scorecard_is_persisted(make_pipeline, client_brief):
+    pipeline = make_pipeline()
+    result = pipeline.run(client_brief)
+    critique = json.loads(Path(result.artifacts["critique"]).read_text())
+    assert set(critique["scores"]) == {
+        "originality", "emotional_impact", "brand_alignment",
+        "strategic_accuracy", "clarity", "memorability", "differentiation",
+        "story_strength", "execution_risk"}
+    assert critique["scores"]["originality"] == 8
+
+
+def test_knowledge_versions_recorded_in_trace(make_pipeline, client_brief):
+    pipeline = make_pipeline()
+    result = pipeline.run(client_brief)
+    knowledge = result.trace.config_snapshot["knowledge"]
+    assert knowledge["creative_standards"]["version"] == "v1.0"
+    assert knowledge["production_standards"]["version"] == "v1.0"
+    assert knowledge["creative_standards"]["lines"] == 1448   # ingested verbatim

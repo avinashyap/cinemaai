@@ -1,0 +1,27 @@
+project: Meridian Hero Film
+client_name: Meridian
+industry: B2B SaaS — clinical trial operations
+objective: >
+  A hero brand film for the homepage. The company runs software that coordinates
+  clinical trials, and has never told anyone what that actually means for the
+  people in those trials.
+product_or_service: >
+  Clinical trial operations platform. Site coordination, patient scheduling,
+  protocol compliance, regulatory documentation.
+audience_hint: >
+  VPs of Clinical Operations at pharma and CROs. Buy on reliability and audit
+  trail. But they got into this work for a reason they no longer talk about.
+business_goal: >
+  Shift perception from "logistics vendor" to "mission partner" ahead of a
+  competitive re-tender cycle with three major pharma accounts.
+known_competitors:
+  - Medidata
+  - Veeva
+  - Spreadsheets and email
+constraints:
+  runtime_seconds: 75
+  aspect_ratios: ["16:9"]
+  must_not: ["depict identifiable patients", "make efficacy claims", "use stock hospital footage"]
+sources:
+  - label: Discovery call
+    note: "The VP of Clin Ops said, unprompted: 'Every week we shave off the trial is a week someone gets the drug sooner. Nobody in my industry says that out loud anymore.'"

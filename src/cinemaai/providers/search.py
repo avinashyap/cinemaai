@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
@@ -108,14 +109,53 @@ class StaticSearchProvider(SearchProvider):
                             latency_ms=1.0)
 
 
-class CachingSearchProvider(SearchProvider):
-    """Decorator: per-project on-disk cache so a query is never paid for twice
-    within a project. Wraps ANY SearchProvider (Requirement 6)."""
+@dataclass
+class CacheStats:
+    """Observable cache behavior (Improvement 4)."""
+    hits: int = 0
+    misses: int = 0
+    expired: int = 0
+    forced: int = 0
+    writes: int = 0
 
-    def __init__(self, inner: SearchProvider, cache_dir: Path) -> None:
+    @property
+    def lookups(self) -> int:
+        return self.hits + self.misses + self.expired + self.forced
+
+    @property
+    def hit_rate(self) -> float:
+        return round(self.hits / self.lookups, 3) if self.lookups else 0.0
+
+    def to_dict(self) -> dict:
+        return {"hits": self.hits, "misses": self.misses,
+                "expired": self.expired, "forced": self.forced,
+                "writes": self.writes, "lookups": self.lookups,
+                "hit_rate": self.hit_rate}
+
+
+class CachingSearchProvider(SearchProvider):
+    """Decorator: per-project on-disk cache with TTL and refresh control.
+
+    A query is never paid for twice within its TTL. Entries older than the TTL
+    are treated as misses and refetched — the cache never silently serves stale
+    information beyond `ttl_seconds`.
+
+    Args:
+        inner: the provider being cached.
+        cache_dir: per-project cache root.
+        ttl_seconds: entry lifetime. 0 or None disables expiry (cache forever).
+        force_refresh: bypass reads entirely and rewrite every entry.
+    """
+
+    def __init__(self, inner: SearchProvider, cache_dir: Path,
+                 ttl_seconds: float | None = None,
+                 force_refresh: bool = False) -> None:
         self._inner = inner
-        self._cache_dir = cache_dir
+        self._cache_dir = Path(cache_dir)
         self._cache_dir.mkdir(parents=True, exist_ok=True)
+        self._ttl = ttl_seconds or 0
+        self._force = force_refresh
+        self.stats = CacheStats()
 
     @property
     def name(self) -> str:  # type: ignore[override]
@@ -130,21 +170,69 @@ class CachingSearchProvider(SearchProvider):
             f"{self._inner.name}|{query}|{max_results}".encode()).hexdigest()[:16]
         return self._cache_dir / f"{digest}.json"
 
+    def _age_seconds(self, entry: dict) -> float:
+        return max(0.0, time.time() - entry.get("cached_at", 0.0))
+
+    def is_expired(self, entry: dict) -> bool:
+        return bool(self._ttl) and self._age_seconds(entry) > self._ttl
+
     def search(self, *, query: str, max_results: int,
                timeout_s: float) -> SearchResult:
         cache_file = self._key(query, max_results)
-        if cache_file.exists():
-            data = json.loads(cache_file.read_text())
-            return SearchResult(
-                query=data["query"],
-                hits=[SearchHit(**h) for h in data["hits"]],
-                provider=data["provider"],
-                latency_ms=0.0,
-                cost_usd=0.0,          # a cache hit costs nothing
-                cache_hit=True)
+
+        if self._force:
+            self.stats.forced += 1
+        elif cache_file.exists():
+            entry = json.loads(cache_file.read_text())
+            if self.is_expired(entry):
+                self.stats.expired += 1          # stale: refetch below
+            else:
+                self.stats.hits += 1
+                return SearchResult(
+                    query=entry["query"],
+                    hits=[SearchHit(**h) for h in entry["hits"]],
+                    provider=entry["provider"],
+                    latency_ms=0.0, cost_usd=0.0, cache_hit=True)
+        else:
+            self.stats.misses += 1
+
         result = self._inner.search(query=query, max_results=max_results,
                                     timeout_s=timeout_s)
         cache_file.write_text(json.dumps({
             "query": result.query, "provider": result.provider,
+            "cached_at": time.time(),
             "hits": [h.__dict__ for h in result.hits]}, indent=2))
+        self.stats.writes += 1
         return result
+
+    # ------------------------------------------------------------ management
+    def invalidate(self, query: str, max_results: int) -> bool:
+        """Manual refresh: drop one entry. Returns True if it existed."""
+        cache_file = self._key(query, max_results)
+        if cache_file.exists():
+            cache_file.unlink()
+            return True
+        return False
+
+    def clear(self) -> int:
+        """Manual refresh: drop the whole project cache. Returns entries removed."""
+        removed = 0
+        for entry in self._cache_dir.glob("*.json"):
+            entry.unlink()
+            removed += 1
+        return removed
+
+    def purge_expired(self) -> int:
+        """Drop only entries past their TTL. Returns entries removed."""
+        if not self._ttl:
+            return 0
+        removed = 0
+        for path in self._cache_dir.glob("*.json"):
+            try:
+                entry = json.loads(path.read_text())
+            except (ValueError, OSError):
+                continue
+            if self.is_expired(entry):
+                path.unlink()
+                removed += 1
+        return removed

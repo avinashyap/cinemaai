@@ -35,4 +35,9 @@ class ClientBrief(BaseModel):
 
     @property
     def slug(self) -> str:
-        return self.project.lower().replace(" ", "-").replace("/", "-")
+        """Filesystem- and URL-safe identifier derived from the project name."""
+        cleaned = "".join(
+            char if char.isalnum() else "-" for char in self.project.lower())
+        while "--" in cleaned:
+            cleaned = cleaned.replace("--", "-")
+        return cleaned.strip("-") or "untitled"

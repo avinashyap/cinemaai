@@ -5,6 +5,8 @@
 | # | Stage | Agent | Artifact | Contract |
 |---|-------|-------|----------|----------|
 | 0 | Intake | — | `artifacts/00_client_brief.json` | `ClientBrief` |
+| 1a | Research plan | research_plan | `artifacts/01a_research_plan.json` | `ResearchPlan` |
+| 1b | Research assess | research_assess | `artifacts/01b_research_assessment.json` | `ResearchAssessment` |
 | 1 | Research | research | `artifacts/01_research_dossier.json` | `ResearchDossier` |
 | 2 | Strategy | strategy | `artifacts/02_marketing_strategy.json` | `StrategyOutput` |
 | 3 | Creative | creative | `artifacts/03_creative_concept.json` | `CreativeOutput` |
@@ -34,10 +36,23 @@ observability/cost_ledger.json       every call, £ and $
 6. After `iteration_limits.critique_revisions` failures the pipeline **halts**
    for human review with all artifacts preserved.
 
-## Research and search
+## Research and search (adaptive, M3.0)
 
-`ResearchService` owns all search policy. The Research Agent receives an
-`EvidencePack` — never an API client. The pack's `allowed_urls` set is the
-complete list of URLs the agent may cite; `ResearchAgent.validate_citations`
-rejects anything else, and the orchestrator halts rather than pass an invented
-source downstream.
+```
+PLAN     agent names its gaps and writes its own queries
+  |
+SEARCH   ResearchService executes them under budget
+  |
+ASSESS   agent judges source credibility and sufficiency
+  |      sufficient? -> synthesise
+  |      insufficient? -> reformulated follow-up queries, loop
+  |      (bounded by research.max_rounds)
+  v
+DOSSIER  synthesis, provenance-enforced
+```
+
+`ResearchService` owns all search policy — budgets, retries, cache, trace. The
+Research Agent receives an `EvidencePack`, never an API client. The pack's
+`allowed_urls` set is the complete list of URLs the agent may cite;
+`ResearchAgent.validate_citations` rejects anything else, and the orchestrator
+halts rather than pass an invented source downstream.

@@ -29,7 +29,33 @@ search:
     retry_backoff_s: 1.0
   cache:
     enabled: true          # per-project; a repeated query costs nothing
+    ttl_seconds: 604800    # 7 days. 0 = never expire.
+    force_refresh: false   # bypass reads, rewrite every entry
+    purge_expired_on_start: true
 ```
+
+Entries older than `ttl_seconds` are refetched, never silently served. Manage
+with `cinemaai cache [--purge|--clear]`.
+
+## Research (adaptive)
+
+```yaml
+research:
+  max_rounds: 2            # plan -> search -> assess -> re-search cycles
+```
+
+## Knowledge
+
+```yaml
+knowledge:
+  root: "knowledge"
+  versions:
+    creative_standards: null      # null -> highest version on disk
+    production_standards: null
+```
+
+Updating a standard means dropping in `knowledge/<doc>/v1.1.md`. No agent code
+changes. Versions and content hashes are recorded in every execution trace.
 
 With `provider: none` the Research Agent degrades to client brief + uploaded
 documents + user sources + internal knowledge, and never raises.
@@ -66,6 +92,8 @@ iteration_limits:
 
 thresholds:
   critique_pass: pass_with_notes   # pass | pass_with_notes
+  critique_min_mean_score: 6.0     # scorecard bar, enforced independently
+  critique_min_any_score: 4        # no dimension may fall below this (0 = off)
   min_dossier_confidence: 0.0      # 0 = off
   min_competitors: 2
   min_emotional_opportunities: 1

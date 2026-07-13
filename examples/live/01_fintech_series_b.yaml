@@ -1,0 +1,33 @@
+project: Ledgerline Series B Launch
+client_name: Ledgerline
+industry: FinTech — treasury automation for mid-market CFOs
+objective: >
+  A 60-second brand film to run alongside the Series B announcement, retargeting
+  finance leaders who have heard of us but do not trust a startup with their cash
+  position.
+product_or_service: >
+  Treasury automation platform that consolidates multi-bank cash positions,
+  forecasts runway, and automates sweeps. Replaces spreadsheets and manual bank
+  portals.
+audience_hint: >
+  CFOs and VPs of Finance at 200-2000 person companies. Risk-averse, personally
+  accountable for cash. Career risk of a treasury error is existential.
+business_goal: >
+  Move Ledgerline from "clever startup" to "safe institutional choice" — measured
+  in enterprise pipeline created within 90 days of launch.
+known_competitors:
+  - Kyriba
+  - Trovata
+  - Legacy bank treasury portals
+constraints:
+  runtime_seconds: 60
+  aspect_ratios: ["16:9", "9:16"]
+  must_not: ["imply we hold customer funds", "make forward-looking return claims"]
+sources:
+  - label: Sales objection
+    note: "Every lost deal cites the same worry: 'what if you go under and our cash visibility goes with you?'"
+documents:
+  - name: positioning_note.txt
+    content: >
+      Internal note: our advantage is not features, it is that we are the only
+      platform a CFO can hand to their board without explaining what it is.

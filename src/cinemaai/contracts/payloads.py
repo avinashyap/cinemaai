@@ -105,9 +105,40 @@ class CritiqueFinding(BaseModel):
     required_fix: str
 
 
+class CritiqueScores(BaseModel):
+    """Nine-dimension scorecard (M3.0 Improvement 2). 0-10; 5 = competent.
+
+    All fields default to 5 so a v1.0 critique payload remains valid — the
+    scorecard is additive, not a breaking change.
+    """
+    originality: int = Field(default=5, ge=0, le=10)
+    emotional_impact: int = Field(default=5, ge=0, le=10)
+    brand_alignment: int = Field(default=5, ge=0, le=10)
+    strategic_accuracy: int = Field(default=5, ge=0, le=10)
+    clarity: int = Field(default=5, ge=0, le=10)
+    memorability: int = Field(default=5, ge=0, le=10)
+    differentiation: int = Field(default=5, ge=0, le=10)
+    story_strength: int = Field(default=5, ge=0, le=10)
+    execution_risk: int = Field(
+        default=5, ge=0, le=10,
+        description="Higher is SAFER to produce (10 = trivially generatable)")
+
+    @property
+    def mean(self) -> float:
+        values = self.model_dump().values()
+        return round(sum(values) / len(values), 2)
+
+    @property
+    def weakest(self) -> tuple[str, int]:
+        items = self.model_dump()
+        name = min(items, key=lambda k: items[k])
+        return name, items[name]
+
+
 class CritiqueOutput(BaseModel):
     recommendation: Recommendation
     findings: list[CritiqueFinding] = Field(default_factory=list)
+    scores: CritiqueScores = Field(default_factory=CritiqueScores)
     cmo_test_survives: bool = True
     cmo_test_reasoning: str = ""
     confidence: float = Field(default=0.5, ge=0.0, le=1.0)
@@ -117,6 +148,17 @@ class CritiqueOutput(BaseModel):
         """Structural + significant findings block the gate; cosmetic do not."""
         return [f for f in self.findings
                 if f.severity in ("structural", "significant")]
+
+    @property
+    def has_structural(self) -> bool:
+        return any(f.severity == "structural" for f in self.findings)
+
+    def meets_bar(self, *, min_mean: float, min_any: int) -> bool:
+        """Quality bar from config. A concept may pass critique's own verdict
+        and still fail the bar — the orchestrator enforces both."""
+        scores = self.scores.model_dump()
+        return (self.scores.mean >= min_mean
+                and min(scores.values()) >= min_any)
 
 
 # ---------------------------------------------------------------- story

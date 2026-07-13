@@ -2,8 +2,8 @@
 
 Production-grade AI reasoning pipeline for cinematic advertising concepts.
 
-**Milestone 2 pipeline:**
-`Client Brief → Research → Marketing Strategy → Executive Creative Director ⇄ Creative Critique → Approved Concept`
+**Current pipeline:**
+`Client Brief → Adaptive Research → Marketing Strategy → Executive Creative Director ⇄ Creative Critique → Approved Concept`
 
 ## Design guarantees
 
@@ -24,16 +24,42 @@ Production-grade AI reasoning pipeline for cinematic advertising concepts.
   budgets, provider selection and prompt versions all live in configuration.
 - **Halts preserve everything.** A failed gate writes all artifacts and the
   trace before raising — a halt is a human decision point, not data loss.
+- **Adaptive research.** The Research Agent plans its own searches, judges source
+  credibility, and decides when the evidence is sufficient. No fixed templates.
+- **The critic has teeth.** Nine-dimension scorecard plus a quality bar enforced
+  *independently of the critic's own verdict* — a critique that says "pass" while
+  scoring 3/10 on originality is overruled.
+- **Standards are versioned knowledge, not code.** Creative and Production
+  standards are ingested verbatim; updating them means dropping in a new version.
 
 ## Quick start
 
 ```bash
 pip install -e ".[dev]"
-pytest                                              # 46 tests, fully offline
+pytest                                          # 79 tests, fully offline, no cost
 
 python -m cinemaai.cli run --brief examples/brief_orbit.yaml
-python -m cinemaai.cli prompts                      # prompt versions in use
+python -m cinemaai.cli prompts                  # prompt versions in use
+python -m cinemaai.cli knowledge                # standards versions in use
+python -m cinemaai.cli cache                    # search cache stats
 ```
+
+## Live validation
+
+Run the full pipeline against real briefs with your own API key. See
+**`docs/Live_Validation.md`** for the complete guide.
+
+```bash
+export ANTHROPIC_API_KEY="..."          # never commit; never paste into a chat
+
+python -m cinemaai.cli validate \
+    --briefs examples/live \
+    --set providers.reasoning=anthropic \
+    --set search.provider=tavily        # optional but recommended
+```
+
+Produces `validation/<ts>/validation_report.{md,json}` plus every artifact,
+trace, metric and cost for all five briefs. Expect roughly £2–6 for the set.
 
 Live providers:
 
@@ -67,6 +93,9 @@ Workflow · Configuration · Decisions · Changelog
 - [x] **M1** — contracts, config, cost ledger, orchestrator, offline end-to-end
 - [x] **M2** — provider abstraction, Research Agent + SearchProvider, reasoning
       pipeline through Approved Concept, traces, metrics, prompt versioning
-- [ ] **M3** — Story Architect
+- [x] **M3.0** — validation harness, adaptive research, critique scorecard,
+      cache TTL, knowledge system
+- [ ] **M3.1** — prompt tuning against live validation results
+- [ ] **M3.2** — Story Architect + story validation
 - [ ] **M4** — Image Director, image generation, Visual QA
 - [ ] **M5** — final storyboard assembly and hardening

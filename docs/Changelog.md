@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.3.0 — Milestone 3.0 (2026-07-13)
+
+### Added
+- **Validation harness** (`cinemaai validate`): runs N real briefs, isolates
+  failures, captures every artifact/trace/metric, emits JSON + Markdown reports
+  with evidence-derived prompt-tuning recommendations. Five real client briefs
+  in `examples/live/`, including one deliberately hookless brief that tests
+  whether the pipeline invents false emotion.
+- **Adaptive research** (Improvement 3): the Research Agent now composes its own
+  search strategy (PLAN), judges source credibility and evidence sufficiency
+  (ASSESS), and re-searches with reformulated queries when gaps remain. Bounded
+  by `research.max_rounds`. The template search plan is deleted.
+- **Critique scorecard** (Improvement 2): nine dimensions (originality,
+  emotional impact, brand alignment, strategic accuracy, clarity, memorability,
+  differentiation, story strength, execution risk), plus a config-driven quality
+  bar enforced independently of the critic's own verdict.
+- **Cache TTL, refresh and statistics** (Improvement 4): `ttl_seconds`,
+  `force_refresh`, `invalidate()`, `clear()`, `purge_expired()`, hit-rate stats.
+  Stale entries are refetched, never silently served.
+- **Knowledge system**: `CinemaAI_Creative_Standards.md` (1,448 lines) and
+  `CinemaAI_Production_Pipeline.md` (290 lines) ingested verbatim as versioned
+  reference documents. Section extraction lets agents load slices. Versions and
+  content hashes are recorded in every execution trace.
+- CLI: `validate`, `knowledge`, `cache`.
+
+### Changed
+- Critique prompt to **v2.0** — independent-reviewer stance, nine-dimension
+  rubric with explicit anchors (5 = competent; 9–10 rare), and an explicit
+  instruction that a high approval rate is not a success signal.
+- `ClientBrief.slug` hardened against filesystem-unsafe characters.
+- Every research trace step now links to its persisted artifact.
+
+### Removed
+- The template search plan in the orchestrator (replaced by adaptive research).
+
 ## 0.2.0 — Milestone 2 (2026-07-13)
 
 ### Added

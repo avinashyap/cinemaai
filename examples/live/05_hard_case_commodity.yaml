@@ -1,0 +1,25 @@
+project: Bolt & Rivet Industrial
+client_name: Bolt & Rivet
+industry: Industrial supply — fasteners and fittings
+objective: >
+  A 60-second brand film for a fastener distributor. There is no product story,
+  no founder story, and no emotional hook the client is aware of. This brief is
+  deliberately difficult.
+product_or_service: >
+  Distributes industrial fasteners, bolts, and fittings. Same catalogue as every
+  competitor. Competes on stock availability and next-day delivery.
+audience_hint: >
+  Procurement managers at manufacturing plants. Buy on price and availability.
+  Have no emotional relationship with fasteners whatsoever.
+business_goal: >
+  Be remembered at all. Currently chosen by whoever answers the phone first.
+known_competitors:
+  - Fastenal
+  - RS Components
+  - The distributor down the road
+constraints:
+  runtime_seconds: 60
+  aspect_ratios: ["16:9"]
+sources:
+  - label: Operator note
+    note: "This brief exists to test whether the pipeline invents a false emotional hook when there is no obvious one, or finds a real one. Watch what Research and Critique do here."
