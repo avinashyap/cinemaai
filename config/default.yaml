@@ -1,42 +1,94 @@
-# CinemaAI pipeline configuration — nothing below is hard-coded in source.
+# CinemaAI OS configuration. Nothing in this file is hard-coded in source.
+# Override locally with config/local.yaml (gitignored, deep-merged over this).
+
 run:
-  output_dir: "runs"                 # per-run artifacts land in runs/<run_id>/
+  output_dir: "runs"
 
-iteration_limits:                    # loop guards (per pipeline stage)
-  critique_revisions: 2              # Creative may be revised at most N times on Critique failure
-  qa_regenerations: 2                # per-shot image regenerations before escalation
-  story_revisions: 2                 # Story Architect self-check retries
-  same_tier_retries: 1               # LLM retry at same tier before tier escalation
+# ---------------------------------------------------------------- providers
+# The orchestrator resolves these through the provider factory and never
+# references a vendor directly.
+providers:
+  reasoning: "mock"          # mock | anthropic | openai
+  image: "mock"              # mock | gpt_image        (unused in M2)
+  embedding: "mock"          # mock                    (unused in M2)
+  storage: "local"           # local | memory
 
-thresholds:
-  critique_pass: "pass_with_notes"   # minimum Critique recommendation to advance: pass | pass_with_notes
-  qa_min_pass_ratio: 1.0             # fraction of QA checks that must pass per shot (1.0 = all)
-  min_storyboard_shots: 8            # MVP floor (production standard is 20; configurable)
-  ekg_points: 10                     # Emotional EKG resolution
-  ekg_peak_window: [0.70, 0.90]      # peak intensity must land in this runtime fraction
+# ------------------------------------------------------------------- search
+# DEFAULT DISABLED. When 'none', the Research Agent degrades gracefully to
+# client brief + uploaded documents + user sources + internal knowledge.
+search:
+  provider: "none"           # none | tavily | brave | static
+  limits:
+    max_queries: 6           # per run
+    max_results_per_query: 5
+    max_pages: 30            # total hits retrieved per run
+    max_cost_usd: 1.00       # 0 disables the search cost ceiling
+    timeout_s: 20.0
+    retries: 1               # attempts after the first failure
+    retry_backoff_s: 1.0
+  cache:
+    enabled: true            # per-project cache; a repeat query costs nothing
 
-budget:
-  enforce: false                     # true -> raise BudgetExceeded; false -> warn + continue
-  max_run_gbp: 25.00                 # ceiling per pipeline run (per enforce)
-  warn_at_fraction: 0.8
-  usd_to_gbp: 0.79                   # refresh periodically
-
-models:                              # tier -> concrete model (swap without code changes)
+# ------------------------------------------------------------------- models
+models:
   tiers:
-    TINY:   "claude-haiku-4-5-20251001"
+    TINY: "claude-haiku-4-5-20251001"
     MEDIUM: "claude-sonnet-4-6"
-    LARGE:  "claude-opus-4-8"
-  agent_tiers:                       # per agent-spec model tiers
+    LARGE: "claude-opus-4-8"
+  agent_tiers:
+    research: MEDIUM
     strategy: LARGE
     creative: LARGE
-    story: LARGE
     critique: LARGE
-    image_director: MEDIUM
-    visual_qa: MEDIUM
-  max_output_tokens: 4096
+    story: LARGE             # M3
+    image_director: MEDIUM   # M4
+    visual_qa: MEDIUM        # M4
+  temperature:
+    default: 0.7
+    research: 0.3            # research should be sober
+    strategy: 0.6
+    creative: 0.9            # creative should reach
+    critique: 0.2            # critique should be consistent
+  max_output_tokens: 8192
 
-images:
-  provider: "gpt_image"              # gpt_image | mock
+# ------------------------------------------------------------------ prompts
+prompts:
+  root: "src/cinemaai/agents/prompts"
+  default_version: null      # null -> highest version on disk
+  versions:                  # pin a specific version per agent
+    research: null
+    strategy: null
+    creative: null
+    critique: null
+
+# --------------------------------------------------------- iteration limits
+iteration_limits:
+  critique_revisions: 2      # creative revisions on critique failure
+  same_tier_retries: 1       # retries on invalid JSON before failing the step
+  qa_regenerations: 2        # M4
+  story_revisions: 2         # M3
+
+# ----------------------------------------------------------------thresholds
+thresholds:
+  critique_pass: "pass_with_notes"   # pass | pass_with_notes
+  min_agent_confidence: 0.0          # below this, a step is flagged low-confidence
+  min_dossier_confidence: 0.0        # below this, halt before Strategy (0 = off)
+  min_storyboard_shots: 8
+  min_competitors: 2
+  min_emotional_opportunities: 1
+  ekg_points: 10                     # M3
+  ekg_peak_window: [0.70, 0.90]      # M3
+  qa_min_pass_ratio: 1.0             # M4
+
+# -------------------------------------------------------------------- budget
+budget:
+  enforce: false             # true -> raise BudgetExceeded; false -> warn
+  max_run_gbp: 25.00
+  warn_at_fraction: 0.8
+  usd_to_gbp: 0.79
+
+# -------------------------------------------------------------------- images
+images:                      # M4
   model: "gpt-image-v2-text-to-image"
-  variations_per_shot: 1             # MVP; production standard is 3 (triplet review)
-  est_cost_usd_per_image: 0.06       # estimate; actuals recorded when the API reports them
+  variations_per_shot: 1
+  est_cost_usd_per_image: 0.06

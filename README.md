@@ -1,67 +1,72 @@
-# CinemaAI Pipeline
+# CinemaAI OS
 
-The CinemaAI creative pipeline MVP: **Brief → Strategy → Creative ⇄ Critique →
-Story Architect → Image Director → Image Generation ⇄ Visual QA → Final
-Storyboard.**
+Production-grade AI reasoning pipeline for cinematic advertising concepts.
 
-Implements the frozen contracts from `CinemaAI_Agent_Specifications_v1.md`
-(envelope + per-agent payloads as Pydantic schemas). Sales, CRM, billing and
-other business operations are deferred until this core pipeline is validated.
+**Milestone 2 pipeline:**
+`Client Brief → Research → Marketing Strategy → Executive Creative Director ⇄ Creative Critique → Approved Concept`
 
 ## Design guarantees
 
-- **No hard-coded limits.** Iteration caps, confidence thresholds, budgets,
-  model tiers, and pricing all live in `config/*.yaml`. `config/local.yaml`
-  (gitignored) overrides anything locally.
-- **Loop guards everywhere.** Creative⇄Critique and Generation⇄QA loops halt
-  or escalate at configured limits — never spin. QA exhaustion flags the shot
-  for human review and completes the run; Critique exhaustion halts with
-  artifacts preserved.
-- **Every model call costed.** `CostLedger` records tokens/images and £/$ per
-  call; `costs.json` lands in every run directory. Budget enforcement is
-  configurable (`budget.enforce`): warn-and-continue by default, hard-stop
-  when enabled.
-- **Provider-agnostic agents.** Domain behavior lives in editable prompt
-  templates (`src/cinemaai/agents/prompts/`); code owns only validation and
-  flow. Mock providers make the whole pipeline run offline and deterministic.
+- **Model-agnostic.** Five frozen provider interfaces (Reasoning, Image,
+  Embedding, Search, Storage). `providers/factory.py` is the only vendor-aware
+  module; a test asserts no vendor name appears in the orchestrator or agent
+  runtime. Swapping vendors is a config edit.
+- **No fabricated citations.** Enforced at three layers — prompt, contract
+  validator, and a guard that cross-checks every cited URL against what the
+  SearchProvider actually returned. A hallucinated source halts the run.
+- **Search disabled by default.** `search.provider: none`; the Research Agent
+  degrades to brief + documents + user sources + internal knowledge, and says so
+  in its confidence score and open questions.
+- **Fully observable.** Every run produces an execution trace (agent, timings,
+  retries, confidence, tokens, cost, model, prompt version + content hash,
+  artifact, approval status), per-agent metrics, and a cost ledger.
+- **Nothing hard-coded.** Models, temperatures, retry limits, gate thresholds,
+  budgets, provider selection and prompt versions all live in configuration.
+- **Halts preserve everything.** A failed gate writes all artifacts and the
+  trace before raising — a halt is a human decision point, not data loss.
 
 ## Quick start
 
 ```bash
 pip install -e ".[dev]"
-pytest                                   # 13 tests, all offline
+pytest                                              # 46 tests, fully offline
 
-# offline dry run (mock providers, deterministic fixtures)
-python -m cinemaai.cli run --brief examples/brief_orbit.yaml --mock
-
-# live run (Milestones 2–5 wiring)
-export ANTHROPIC_API_KEY=...             # LLM agents
-export EACHLABS_API_KEY=... GPT_IMAGE_ENDPOINT=...   # image generation
 python -m cinemaai.cli run --brief examples/brief_orbit.yaml
+python -m cinemaai.cli prompts                      # prompt versions in use
 ```
 
-Run artifacts land in `runs/<slug>-<ts>/`: numbered per-stage deliverables,
-generated images with prompt sidecars, `storyboard.md`, `costs.json`,
-`run_log.json`.
+Live providers:
 
-## Layout
+```bash
+export ANTHROPIC_API_KEY=...   # or OPENAI_API_KEY
+export TAVILY_API_KEY=...      # optional; search stays off unless enabled
+
+python -m cinemaai.cli run --brief examples/brief_orbit.yaml \
+    --set providers.reasoning=anthropic \
+    --set search.provider=tavily
+```
+
+## Run output
 
 ```
-config/            default.yaml (limits/thresholds/budget/tiers) · pricing.yaml
-src/cinemaai/
-  contracts/       frozen envelope + payload schemas
-  core/            config · cost ledger · LLM providers · image providers
-  agents/          runtime base · roster · prompts/*.md
-  orchestrator/    pipeline graph, gates, loop guards
-  cli.py
-tests/             fixtures (double as dry-run data) + suite
+runs/<slug>-<ts>/
+  artifacts/      00_client_brief · 01_research_dossier · 02_marketing_strategy
+                  03_creative_concept · 04_creative_critique · 05_approved_concept
+                  (plus every rejected attempt, _a0/_a1)
+  observability/  execution_trace.json · execution_trace.md
+                  agent_metrics.json  · cost_ledger.json
 ```
+
+## Documentation
+
+`docs/` — Architecture · Agent_Specifications · API · Knowledge_Architecture ·
+Workflow · Configuration · Decisions · Changelog
 
 ## Milestones
 
-- [x] **M1** — foundation: contracts, config, ledger, providers, orchestrator,
-      offline end-to-end
-- [ ] **M2** — Strategy + Creative + Critique live on the Anthropic API
-- [ ] **M3** — Story Architect integration hardening (EKG/beat validation on real output)
-- [ ] **M4** — GPT-Image adapter verified live + Visual QA on real images (vision input)
-- [ ] **M5** — final assembly polish, cost report, real-brief acceptance run
+- [x] **M1** — contracts, config, cost ledger, orchestrator, offline end-to-end
+- [x] **M2** — provider abstraction, Research Agent + SearchProvider, reasoning
+      pipeline through Approved Concept, traces, metrics, prompt versioning
+- [ ] **M3** — Story Architect
+- [ ] **M4** — Image Director, image generation, Visual QA
+- [ ] **M5** — final storyboard assembly and hardening

@@ -40,11 +40,16 @@ class CreativeBrief(BaseModel):
 
 
 class StrategyOutput(BaseModel):
+    """Consumes the Research Dossier (M2), not the raw client brief."""
     research_findings: list[Finding] = Field(default_factory=list)
     category_cliches: list[str] = Field(default_factory=list)
     positioning: Positioning
     campaign_objective_metric: str
     creative_brief: CreativeBrief
+    dossier_dependencies: list[str] = Field(
+        default_factory=list,
+        description="Dossier findings/opportunities this strategy rests on")
+    confidence: float = Field(default=0.5, ge=0.0, le=1.0)
 
 
 # ---------------------------------------------------------------- creative
@@ -81,6 +86,7 @@ class CreativeOutput(BaseModel):
     storyboard: list[Shot]
     visual_language: VisualLanguage
     prompt_strategy: str = ""
+    confidence: float = Field(default=0.5, ge=0.0, le=1.0)
 
 
 # ---------------------------------------------------------------- critique
@@ -104,6 +110,13 @@ class CritiqueOutput(BaseModel):
     findings: list[CritiqueFinding] = Field(default_factory=list)
     cmo_test_survives: bool = True
     cmo_test_reasoning: str = ""
+    confidence: float = Field(default=0.5, ge=0.0, le=1.0)
+
+    @property
+    def blocking_findings(self) -> list[CritiqueFinding]:
+        """Structural + significant findings block the gate; cosmetic do not."""
+        return [f for f in self.findings
+                if f.severity in ("structural", "significant")]
 
 
 # ---------------------------------------------------------------- story
@@ -136,6 +149,7 @@ class StoryOutput(BaseModel):
     spine: Spine
     ekg: list[EKGPoint]
     gap_map: list[GapEntry] = Field(default_factory=list)
+    confidence: float = Field(default=0.5, ge=0.0, le=1.0)
 
     @model_validator(mode="after")
     def _spine_beats_nonempty(self):
@@ -160,6 +174,7 @@ class ImageDirectorOutput(BaseModel):
     shot_prompts: list[ShotPrompt]
     est_images: int = 0
     est_cost_gbp: float = 0.0
+    confidence: float = Field(default=0.5, ge=0.0, le=1.0)
 
 
 # ---------------------------------------------------------------- visual QA
@@ -179,6 +194,7 @@ class ShotQA(BaseModel):
 
 class VisualQAOutput(BaseModel):
     shots: list[ShotQA]
+    confidence: float = Field(default=0.5, ge=0.0, le=1.0)
 
     @property
     def failed_shots(self) -> list[int]:

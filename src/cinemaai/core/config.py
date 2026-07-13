@@ -1,63 +1,130 @@
-"""Configuration loader — all limits/thresholds/budgets live in YAML, never code."""
+"""Configuration — the single source of every tunable value.
+
+Loads config/default.yaml, deep-merges config/local.yaml (gitignored) over it.
+Nothing in the codebase may hard-code a limit, threshold, model, temperature,
+budget, provider, or prompt version.
+"""
 from __future__ import annotations
 
 import os
 from pathlib import Path
 from typing import Any
+
 import yaml
 
 
+class ConfigError(KeyError):
+    """A required configuration key is missing."""
+
+
 class Config:
-    def __init__(self, data: dict, pricing: dict):
-        self._d = data
+    """Read-only view over merged configuration."""
+
+    def __init__(self, data: dict, pricing: dict) -> None:
+        self._data = data
         self.pricing = pricing
 
+    # ------------------------------------------------------------------ load
     @classmethod
     def load(cls, config_dir: str | Path | None = None) -> "Config":
         base = Path(config_dir or os.environ.get("CINEMAAI_CONFIG_DIR", "config"))
         data = yaml.safe_load((base / "default.yaml").read_text())
         pricing = yaml.safe_load((base / "pricing.yaml").read_text())
-        # optional local override file, never committed
         local = base / "local.yaml"
         if local.exists():
-            override = yaml.safe_load(local.read_text()) or {}
-            data = _deep_merge(data, override)
+            data = _deep_merge(data, yaml.safe_load(local.read_text()) or {})
         return cls(data, pricing)
 
+    @classmethod
+    def from_dict(cls, data: dict, pricing: dict | None = None) -> "Config":
+        """Construct in-memory (tests)."""
+        return cls(data, pricing or {"llm": {}, "search": {}})
+
+    # ----------------------------------------------------------------- access
     def get(self, dotted: str, default: Any = None) -> Any:
-        node: Any = self._d
+        node: Any = self._data
         for key in dotted.split("."):
             if not isinstance(node, dict) or key not in node:
                 return default
             node = node[key]
         return node
 
-    # convenience accessors -------------------------------------------------
+    def require(self, dotted: str) -> Any:
+        value = self.get(dotted, _MISSING)
+        if value is _MISSING:
+            raise ConfigError(f"required config key missing: {dotted}")
+        return value
+
+    def override(self, dotted: str, value: Any) -> "Config":
+        """Return a NEW Config with one key replaced (tests; never mutates)."""
+        import copy
+        data = copy.deepcopy(self._data)
+        node = data
+        keys = dotted.split(".")
+        for key in keys[:-1]:
+            node = node.setdefault(key, {})
+        node[keys[-1]] = value
+        return Config(data, self.pricing)
+
+    def snapshot(self) -> dict:
+        """Config as recorded in the execution trace (provenance of a run)."""
+        return {
+            "providers": self.get("providers", {}),
+            "search": {"provider": self.get("search.provider"),
+                       "limits": self.get("search.limits", {}),
+                       "cache_enabled": self.get("search.cache.enabled")},
+            "models": self.get("models", {}),
+            "prompts": self.get("prompts", {}),
+            "iteration_limits": self.iteration_limits,
+            "thresholds": self.thresholds,
+            "budget": self.budget,
+        }
+
+    # ------------------------------------------------------------ convenience
     @property
     def iteration_limits(self) -> dict:
-        return self._d["iteration_limits"]
+        return self.get("iteration_limits", {})
 
     @property
     def thresholds(self) -> dict:
-        return self._d["thresholds"]
+        return self.get("thresholds", {})
 
     @property
     def budget(self) -> dict:
-        return self._d["budget"]
+        return self.get("budget", {})
 
     def model_for(self, agent: str) -> str:
-        tier = self._d["models"]["agent_tiers"].get(agent, "MEDIUM")
-        return self._d["models"]["tiers"][tier]
+        tier = self.get(f"models.agent_tiers.{agent}", "MEDIUM")
+        model = self.get(f"models.tiers.{tier}")
+        if not model:
+            raise ConfigError(f"no model configured for tier '{tier}' (agent '{agent}')")
+        return model
+
+    def temperature_for(self, agent: str) -> float:
+        specific = self.get(f"models.temperature.{agent}")
+        if specific is not None:
+            return float(specific)
+        return float(self.get("models.temperature.default", 0.7))
+
+    def prompt_versions(self) -> dict[str, str]:
+        return {k: v for k, v in (self.get("prompts.versions", {}) or {}).items()
+                if v}
 
     def llm_price(self, model: str) -> dict:
-        return self.pricing["llm"].get(model, {"input": 0.0, "output": 0.0})
+        return self.pricing.get("llm", {}).get(model, {"input": 0.0, "output": 0.0})
+
+    def search_price(self, provider: str) -> float:
+        return float(self.pricing.get("search", {}).get(provider, 0.0))
+
+
+_MISSING = object()
 
 
 def _deep_merge(base: dict, override: dict) -> dict:
-    out = dict(base)
-    for k, v in override.items():
-        if isinstance(v, dict) and isinstance(out.get(k), dict):
-            out[k] = _deep_merge(out[k], v)
+    merged = dict(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = _deep_merge(merged[key], value)
         else:
-            out[k] = v
-    return out
+            merged[key] = value
+    return merged
