@@ -170,3 +170,32 @@ Format: Decision · Reason · Alternatives · Trade-offs · Date · Version
 - **Alternatives:** strip non-ASCII from all output (lossy, and £ matters in a
   cost report); set `PYTHONUTF8=1` in docs (relies on the operator).
 - **Date:** 2026-07-13 · **Version:** 0.3.1
+
+## D-016 — The quality bar, not the critic, is the real gate
+- **Decision:** raise `critique_min_mean_score` to 8.0 and `critique_min_any_score`
+  to 7, and make the critique prompt's verdict rule mechanical (any significant
+  finding => fail).
+- **Reason:** LIVE EVIDENCE. The critic returned `pass_with_notes` on 5/5 concepts
+  while recording 2-4 `significant` findings on each — violating its own stated
+  rule every time. It never once said `pass` or `fail`. The only revision that
+  occurred in the entire validation was triggered by the config bar (5.9 < 6.0),
+  not by the critic. Prompt instruction alone does not make a model adversarial;
+  a threshold does.
+- **Alternatives:** trust a sharper prompt (already tried in v2.0 — it failed);
+  a second critic to critique the critic (expensive, unbounded).
+- **Trade-offs:** an 8.0 bar with a 3-revision limit will halt runs. That is
+  intended — a halt returns a human decision, which is far cheaper than shipping
+  a forgettable concept. Expect first-pass approval to fall to near zero initially.
+- **Date:** 2026-07-14 · **Version:** 0.4.0
+
+## D-017 — Insight must be a tension, not a thesis
+- **Decision:** Strategy v2.0 forbids emotional insights that can function as the
+  film's spoken message.
+- **Reason:** Strategy's insights were excellent AND completely finished — "you
+  carry the heaviest meaning in medicine in the most meaning-free language."
+  Handed a finished thesis, Creative had nothing to discover, so it staged the
+  sentence and read it aloud. Five times. The eloquence of the brief was itself
+  the cause of the creative failure.
+- **Trade-offs:** briefs become less quotable and more provocative; a weak
+  Creative agent may flounder without a thesis to lean on.
+- **Date:** 2026-07-14 · **Version:** 0.4.0

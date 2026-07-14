@@ -359,3 +359,27 @@ M3_SEARCH_FIXTURES = {
     "research_plan": RESEARCH_PLAN,
     "research": DOSSIER_WITH_SEARCH,
 }
+
+
+# --------------------------------------------------------- M3.1 calibration
+# The recalibrated bar (mean >= 8.0, no dimension < 7) demands genuinely strong
+# work. SCORES_STRONG (mean 7.56) now correctly FAILS it -- that is the point.
+SCORES_EXCEPTIONAL = {"originality": 9, "emotional_impact": 9,
+                      "brand_alignment": 8, "strategic_accuracy": 8,
+                      "clarity": 8, "memorability": 9, "differentiation": 9,
+                      "story_strength": 8, "execution_risk": 7}
+
+CRITIQUE_EXCEPTIONAL = {**CRITIQUE_PASS, "recommendation": "pass",
+                        "scores": SCORES_EXCEPTIONAL, "findings": []}
+
+# Default fixture set for tests that need the pipeline to COMPLETE under the
+# recalibrated bar.
+M31_FIXTURES = {
+    **M2_FIXTURES,
+    "creative": [CREATIVE_PASS],
+    "critique": [CRITIQUE_EXCEPTIONAL],
+}
+
+# Critique/creative pair that clears the recalibrated bar. Spread into any
+# fixture set whose test needs the pipeline to COMPLETE.
+M31_CRIT = {"creative": [CREATIVE_PASS], "critique": [CRITIQUE_EXCEPTIONAL]}

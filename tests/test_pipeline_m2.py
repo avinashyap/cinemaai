@@ -13,7 +13,10 @@ from tests import fixtures_m2 as F
 
 
 def test_full_pipeline_offline_with_one_critique_revision(make_pipeline, client_brief):
-    pipeline = make_pipeline()
+    """With a fail-then-pass fixture, the critique loop revises once."""
+    pipeline = make_pipeline(
+        {**F.M31_FIXTURES, "creative": [F.CREATIVE_FAIL, F.CREATIVE_PASS],
+         "critique": [F.CRITIQUE_FAIL, F.CRITIQUE_EXCEPTIONAL]})
     result = pipeline.run(client_brief)
 
     approved = result.approved_concept
@@ -28,9 +31,9 @@ def test_full_pipeline_offline_with_one_critique_revision(make_pipeline, client_
         assert stage in result.artifacts
         assert Path(result.artifacts[stage]).exists()
 
-    # prompt versions recorded per agent
-    assert approved.prompt_versions["strategy"] == "v1.1"
-    assert approved.prompt_versions["research"] == "v1.0"
+    # prompt versions recorded per agent (M3.1 reasoning-quality prompts)
+    assert approved.prompt_versions["strategy"] == "v2.0"
+    assert approved.prompt_versions["research"] == "v2.0"
 
 
 def test_execution_trace_is_complete_and_persisted(make_pipeline, client_brief):
@@ -40,9 +43,10 @@ def test_execution_trace_is_complete_and_persisted(make_pipeline, client_brief):
 
     assert trace.status == "completed"
     agents = [step.agent for step in trace.agent_steps]
-    # adaptive research adds the plan call; offline runs skip assess (no search)
+    # adaptive research adds the plan call; offline runs skip assess (no search).
+    # Under M3.1 fixtures the concept clears the bar first time: no revision.
     assert agents == ["research_plan", "research", "strategy",
-                      "creative", "critique", "creative", "critique"]
+                      "creative", "critique"]
     for step in trace.agent_steps:
         assert step.model and step.prompt_version and step.prompt_hash
         assert step.duration_ms > 0
@@ -56,12 +60,11 @@ def test_execution_trace_is_complete_and_persisted(make_pipeline, client_brief):
         else:
             assert step.temperature is not None
 
-    # rejected then approved creative
     creative_steps = trace.steps_for("creative")
-    assert [s.status.value for s in creative_steps] == ["rejected", "approved"]
+    assert [s.status.value for s in creative_steps] == ["approved"]
 
     persisted = json.loads(Path(result.artifacts["trace"]).read_text(encoding="utf-8"))
-    assert persisted["totals"]["agent_steps"] == 7
+    assert persisted["totals"]["agent_steps"] == 5
     assert Path(result.artifacts["trace_md"]).read_text(encoding="utf-8").startswith("# Execution Trace")
 
 
@@ -72,13 +75,13 @@ def test_agent_metrics_and_cost_ledger_are_produced(make_pipeline, client_brief)
     metrics = json.loads(Path(result.artifacts["metrics"]).read_text(encoding="utf-8"))
     assert set(metrics) == {"research_plan", "research", "strategy",
                             "creative", "critique"}
-    assert metrics["creative"]["executions"] == 2
-    assert metrics["creative"]["rejections"] == 1
-    assert metrics["creative"]["success_rate"] == 0.5
+    assert metrics["creative"]["executions"] == 1
+    assert metrics["creative"]["rejections"] == 0
+    assert metrics["creative"]["success_rate"] == 1.0
     assert metrics["research"]["json_validation_rate"] == 1.0
 
     costs = json.loads(Path(result.artifacts["costs"]).read_text(encoding="utf-8"))
-    assert costs["calls"] == 7          # plan + research + strategy + 2x(creative+critique)
+    assert costs["calls"] == 5          # plan + research + strategy + creative + critique
     assert costs["total_gbp"] > 0
     assert set(costs["by_agent"]) == {"research_plan", "research", "strategy",
                                       "creative", "critique"}
@@ -89,7 +92,7 @@ def test_agent_metrics_and_cost_ledger_are_produced(make_pipeline, client_brief)
 def test_search_enabled_path_records_sources(make_pipeline, client_brief):
     search = StaticSearchProvider(F.CANNED_SEARCH)
     pipeline = make_pipeline(
-        F.M3_SEARCH_FIXTURES,
+        {**F.M3_SEARCH_FIXTURES, **F.M31_CRIT},
         overrides={"search.provider": "static"}, search=search)
     result = pipeline.run(client_brief)
 
@@ -137,8 +140,9 @@ def test_critique_loop_guard_halts_after_configured_revisions(make_pipeline,
 def test_precheck_rejects_short_storyboard_before_paying_for_critique(
         make_pipeline, client_brief):
     pipeline = make_pipeline(
-        {**F.M2_FIXTURES, "creative": [F.CREATIVE_SHORT, F.CREATIVE_PASS],
-         "critique": [F.CRITIQUE_PASS]})
+        {**F.M31_FIXTURES, "creative": [F.CREATIVE_SHORT, F.CREATIVE_PASS],
+         "critique": [F.CRITIQUE_EXCEPTIONAL]},
+        overrides={"thresholds.min_storyboard_shots": 8})
     result = pipeline.run(client_brief)
     assert result.approved_concept.revisions_required == 1
     # the short attempt never reached critique: only one critique call
@@ -169,7 +173,7 @@ def test_config_snapshot_is_recorded_in_the_trace(make_pipeline, client_brief):
 def test_adaptive_research_plans_its_own_queries(make_pipeline, client_brief):
     """The agent composes the search strategy; no template is used."""
     search = StaticSearchProvider(F.CANNED_SEARCH)
-    pipeline = make_pipeline(F.M3_SEARCH_FIXTURES,
+    pipeline = make_pipeline({**F.M3_SEARCH_FIXTURES, **F.M31_CRIT},
                              overrides={"search.provider": "static"},
                              search=search)
     result = pipeline.run(client_brief)
@@ -187,7 +191,7 @@ def test_adaptive_research_plans_its_own_queries(make_pipeline, client_brief):
 def test_adaptive_research_stops_when_agent_judges_evidence_sufficient(
         make_pipeline, client_brief):
     search = StaticSearchProvider(F.CANNED_SEARCH)
-    pipeline = make_pipeline(F.M3_SEARCH_FIXTURES,
+    pipeline = make_pipeline({**F.M3_SEARCH_FIXTURES, **F.M31_CRIT},
                              overrides={"search.provider": "static"},
                              search=search)
     result = pipeline.run(client_brief)
@@ -201,7 +205,7 @@ def test_adaptive_research_runs_a_second_round_when_insufficient(
         make_pipeline, client_brief):
     search = StaticSearchProvider(F.CANNED_SEARCH)
     pipeline = make_pipeline(
-        {**F.M3_SEARCH_FIXTURES,
+        {**F.M3_SEARCH_FIXTURES, **F.M31_CRIT,
          "research_assess": [F.ASSESS_INSUFFICIENT, F.ASSESS_SUFFICIENT]},
         overrides={"search.provider": "static"}, search=search)
     result = pipeline.run(client_brief)
@@ -215,7 +219,8 @@ def test_adaptive_research_round_limit_is_enforced(make_pipeline, client_brief):
     """An agent that never declares sufficiency must still be stopped."""
     search = StaticSearchProvider(F.CANNED_SEARCH)
     pipeline = make_pipeline(
-        {**F.M3_SEARCH_FIXTURES, "research_assess": F.ASSESS_INSUFFICIENT},
+        {**F.M3_SEARCH_FIXTURES, **F.M31_CRIT,
+         "research_assess": F.ASSESS_INSUFFICIENT},
         overrides={"search.provider": "static", "research.max_rounds": 2},
         search=search)
     result = pipeline.run(client_brief)          # completes, does not spin
@@ -264,7 +269,7 @@ def test_critique_scorecard_is_persisted(make_pipeline, client_brief):
         "originality", "emotional_impact", "brand_alignment",
         "strategic_accuracy", "clarity", "memorability", "differentiation",
         "story_strength", "execution_risk"}
-    assert critique["scores"]["originality"] == 8
+    assert critique["scores"]["originality"] == 9
 
 
 def test_knowledge_versions_recorded_in_trace(make_pipeline, client_brief):

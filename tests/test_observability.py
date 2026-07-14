@@ -53,8 +53,8 @@ def test_trace_serialises_to_json_and_markdown():
 
 def test_prompt_registry_resolves_highest_version_by_default():
     registry = PromptRegistry(PROMPT_ROOT)
-    assert registry.available_versions("strategy") == ["v1.0", "v1.1"]
-    assert registry.resolve_version("strategy") == "v1.1"
+    assert registry.available_versions("strategy") == ["v1.0", "v1.1", "v2.0"]
+    assert registry.resolve_version("strategy") == "v2.0"
 
 
 def test_prompt_registry_honours_a_pin():

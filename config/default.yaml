@@ -123,7 +123,8 @@ prompts:
 
 # --------------------------------------------------------- iteration limits
 iteration_limits:
-  critique_revisions: 2      # creative revisions on critique failure
+  critique_revisions: 3      # raised with the 8.0 bar: harder gate needs more
+                             # attempts before halting for human review
   same_tier_retries: 1       # retries on invalid JSON before failing the step
   qa_regenerations: 2        # M4
   story_revisions: 2         # M3
@@ -134,11 +135,16 @@ thresholds:
   # Scorecard bar, enforced independently of the critique agent's own verdict.
   # A critique that says "pass" while scoring 3/10 on originality does not pass.
   # Set both to 0 to disable. Raise these to demand better concepts.
-  critique_min_mean_score: 6.0       # mean across the nine dimensions
-  critique_min_any_score: 4          # no single dimension may fall below this
+  # Recalibrated M3.1: 9-10 exceptional | 8-8.9 client-ready | 7-7.9 needs
+  # revision | below 7 fail. A 6-7 concept is "professional and forgettable",
+  # which is the failure mode this bar exists to stop.
+  critique_min_mean_score: 8.0       # mean across the nine dimensions
+  critique_min_any_score: 7          # no single dimension may fall below this
   min_agent_confidence: 0.0          # below this, a step is flagged low-confidence
   min_dossier_confidence: 0.0        # below this, halt before Strategy (0 = off)
-  min_storyboard_shots: 8
+  min_storyboard_shots: 6    # a floor, NOT a target. Every v1 concept produced
+                             # exactly 9 shots against a floor of 8 -- compliance,
+                             # not ambition. Lowered so shot count follows the idea.
   min_competitors: 2
   min_emotional_opportunities: 1
   ekg_points: 10                     # M3

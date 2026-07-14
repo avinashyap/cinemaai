@@ -136,7 +136,7 @@ def test_artifacts_with_unicode_survive_a_full_pipeline_run(tmp_path):
 
     config = Config.load("config")
     providers = build_providers(config, run_dir=tmp_path / "run",
-                                mock_fixtures=copy.deepcopy(F.M2_FIXTURES))
+                                mock_fixtures=copy.deepcopy(F.M31_FIXTURES))
     pipeline = M2Pipeline(config=config, providers=providers, run_id="run-utf8",
                           on_event=lambda *a: None)
     result = pipeline.run(ClientBrief.model_validate(F.CLIENT_BRIEF))

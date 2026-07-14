@@ -22,7 +22,7 @@ def runner(tmp_path):
         for key, value in (overrides or {}).items():
             config = config.override(key, value)
         return ValidationRunner(config=config, output_dir=tmp_path / "val",
-                                mock_fixtures=fixtures or F.M2_FIXTURES,
+                                mock_fixtures=fixtures or F.M31_FIXTURES,
                                 emit=lambda _: None)
     return _make
 
@@ -81,14 +81,14 @@ def test_report_captures_every_required_field(runner):
     assert result.run_id and result.duration_s >= 0
     assert result.tokens_in > 0 and result.tokens_out > 0
     assert result.cost_gbp > 0
-    assert result.prompt_versions["creative"] == "v1.0"
+    assert result.prompt_versions["creative"] == "v2.0"
     assert result.knowledge_versions["creative_standards"] == "v1.0"
     assert result.critique_recommendation
     assert len(result.critique_scores) == 9
     assert result.critique_mean is not None
     assert result.dossier_confidence is not None
-    assert result.revisions_required == 1
-    assert result.agents["creative"]["executions"] == 2
+    assert result.revisions_required == 0
+    assert result.agents["creative"]["executions"] == 1
 
 
 def test_artifacts_are_saved_for_every_brief(runner):

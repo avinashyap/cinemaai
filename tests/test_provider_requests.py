@@ -164,7 +164,7 @@ def test_trace_records_no_temperature_for_non_sampling_models():
 
     config = Config.load("config")
     providers = build_providers(config, run_dir=Path_tmp(),
-                                mock_fixtures=copy.deepcopy(F.M2_FIXTURES))
+                                mock_fixtures=copy.deepcopy(F.M31_FIXTURES))
     pipeline = M2Pipeline(config=config, providers=providers,
                           run_id="run-temp", on_event=lambda *a: None)
     result = pipeline.run(ClientBrief.model_validate(F.CLIENT_BRIEF))

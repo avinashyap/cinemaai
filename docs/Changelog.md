@@ -1,5 +1,47 @@
 # Changelog
 
+## 0.4.0 — M3.1 Reasoning quality (2026-07-14)
+
+Driven entirely by analysis of the M3.0 live validation (5 briefs, real API).
+
+### Diagnosis
+All five concepts were the same film: one person, alone, in an interior, while a
+voiceover explained the strategy. Nine shots each (floor was 8). Research and
+Strategy were **strong** (strategic accuracy 8.2/10); the failure was Creative
+narrating the strategy instead of dramatising it, and Critique approving it.
+
+### Prompts
+- **Research v2.0** — stop hitting minimums (every dossier had exactly 3
+  competitors and 3 opportunities); anchor every emotional opportunity to a
+  physical artefact/ritual/verbatim/moment so Creative has something to film;
+  describe category advertising concretely, not abstractly.
+- **Strategy v2.0** — the emotional insight must be a *tension*, not a finished
+  thesis. If it can be narrated as the film's message, it is a tagline and will
+  be narrated. Cliché lists must ban default *settings and structures*, not just
+  imagery (Creative avoided every banned image and walked into a boardroom).
+- **Creative v2.0** — the silent test ("remove all words: is there still a
+  film?"); voiceover is the tool of last resort; the prediction-gap break must be
+  an EVENT, not a realisation; banned default settings; shot count follows the
+  idea; benchmarked explicitly against W+K, Droga5, Apple, Nike, Stripe.
+- **Critique v3.0** — mechanical verdict rule (ANY significant finding => fail;
+  it recorded 2-4 significant findings on all five and passed all five anyway);
+  recalibrated scale (9-10 exceptional / 8-8.9 client-ready / 7-7.9 revise /
+  <7 fail).
+
+### Config
+- `critique_min_mean_score` 6.0 -> **8.0**; `critique_min_any_score` 4 -> **7**.
+  All five live concepts would now fail (regression-tested against their real
+  scorecards).
+- `critique_revisions` 2 -> 3 (harder bar needs more attempts).
+- `min_storyboard_shots` 8 -> 6 (a floor, not a target).
+
+### Fixed
+- **`prediction_gap.break` was persisted as `break_`** in all 10 M3.0 artifacts.
+  `break` is a Python reserved word, so the contract aliases it; persistence
+  omitted `by_alias=True`. The Critique agent saw the correct key (its context
+  used the alias), but every saved artifact was misleading, and it would have
+  corrupted the Story Architect handoff. Two-line fix; no contract change.
+
 ## 0.3.1 — Production fixes from live validation (2026-07-13)
 
 ### Fixed

@@ -423,8 +423,13 @@ class M2Pipeline:
 
     def _persist(self, stage: str, payload: BaseModel) -> None:
         key = self.STAGE_ARTIFACTS[stage]
+        # by_alias=True is REQUIRED: `break` is a Python reserved word, so the
+        # contract declares `break_` with alias="break". Without by_alias the
+        # saved artifact writes the field name, not the alias -- the M3.0
+        # validation artifacts all showed `break_`, which misleads human
+        # reviewers and would corrupt the Story Architect handoff in M3.2.
         locator = self._providers.storage.write_text(
-            key, payload.model_dump_json(indent=2))
+            key, payload.model_dump_json(indent=2, by_alias=True))
         self._artifacts[stage] = locator
 
     def _persist_step_artifact(self, stage: str, payload: BaseModel,
@@ -433,7 +438,7 @@ class M2Pipeline:
         base = self.STAGE_ARTIFACTS[stage].replace(".json", f"{suffix}.json")
         key = base if suffix else self.STAGE_ARTIFACTS[stage]
         locator = self._providers.storage.write_text(
-            key, payload.model_dump_json(indent=2))
+            key, payload.model_dump_json(indent=2, by_alias=True))
         step.output_artifact = key
         if not suffix:
             self._artifacts[stage] = locator

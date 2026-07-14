@@ -35,7 +35,7 @@ def make_pipeline(tmp_path: Path):
             cfg = cfg.override(key, value)
         providers = build_providers(
             cfg, run_dir=tmp_path / "run",
-            mock_fixtures=copy.deepcopy(fixtures or F.M2_FIXTURES),
+            mock_fixtures=copy.deepcopy(fixtures or F.M31_FIXTURES),
             search_override=search)
         return M2Pipeline(config=cfg, providers=providers, run_id="run-test",
                           on_event=lambda *a: None)
