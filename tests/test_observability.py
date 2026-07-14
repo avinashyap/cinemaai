@@ -73,10 +73,10 @@ def test_pinning_a_missing_version_fails_loudly():
 def test_prompt_hash_changes_when_content_changes(tmp_path):
     directory = tmp_path / "agentx"
     directory.mkdir()
-    (directory / "v1.0.md").write_text("original")
+    (directory / "v1.0.md").write_text("original", encoding="utf-8")
     registry = PromptRegistry(tmp_path)
     first = registry.load("agentx").content_hash
-    (directory / "v1.0.md").write_text("edited")
+    (directory / "v1.0.md").write_text("edited", encoding="utf-8")
     assert registry.load("agentx").content_hash != first
 
 

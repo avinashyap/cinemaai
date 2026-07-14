@@ -21,6 +21,7 @@ import yaml
 
 from .contracts.brief import ClientBrief
 from .core.config import Config
+from .core.console import configure_stdio
 from .observability.knowledge import KnowledgeRegistry
 from .observability.prompts import PromptRegistry
 from .orchestrator.pipeline_m2 import M2Pipeline, PipelineHalt
@@ -40,7 +41,7 @@ def _apply_overrides(config: Config, overrides: list[str]) -> Config:
 
 def _cmd_run(args: argparse.Namespace) -> int:
     config = _apply_overrides(Config.load(args.config), args.set or [])
-    brief = ClientBrief.model_validate(yaml.safe_load(Path(args.brief).read_text()))
+    brief = ClientBrief.model_validate(yaml.safe_load(Path(args.brief).read_text(encoding="utf-8")))
 
     run_id = f"{brief.slug}-{int(time.time())}"
     run_dir = Path(config.get("run.output_dir", "runs")) / run_id
@@ -141,7 +142,7 @@ def _cmd_cache(args: argparse.Namespace) -> int:
         now = time.time()
         for entry in entries:
             try:
-                cached_at = json.loads(entry.read_text()).get("cached_at", 0)
+                cached_at = json.loads(entry.read_text(encoding="utf-8")).get("cached_at", 0)
             except (ValueError, OSError):
                 continue
             if now - cached_at > ttl:
@@ -168,6 +169,10 @@ def _cmd_prompts(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Windows consoles default to a legacy code page that cannot encode the
+    # characters we print. Make the streams safe before anything writes.
+    configure_stdio()
+
     parser = argparse.ArgumentParser(prog="cinemaai")
     sub = parser.add_subparsers(dest="command", required=True)
 

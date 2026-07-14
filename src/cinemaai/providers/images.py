@@ -32,7 +32,7 @@ class MockImageProvider(ImageProvider):
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_bytes(_PLACEHOLDER_PNG)
         out_path.with_suffix(".prompt.txt").write_text(
-            f"PROMPT:\n{prompt}\n\nNEGATIVE:\n{negative}\n")
+            f"PROMPT:\n{prompt}\n\nNEGATIVE:\n{negative}\n", encoding="utf-8")
         return ImageResult(path=out_path, model=model, latency_ms=1.0,
                            cost_usd=0.0)
 

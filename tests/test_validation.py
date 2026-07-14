@@ -33,7 +33,7 @@ def test_live_briefs_are_valid_contracts():
     briefs = sorted(LIVE_BRIEFS.glob("*.yaml"))
     assert len(briefs) >= 5
     for path in briefs:
-        brief = ClientBrief.model_validate(yaml.safe_load(path.read_text()))
+        brief = ClientBrief.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
         assert brief.objective and brief.client_name
         assert brief.slug and "/" not in brief.slug and "&" not in brief.slug
 
@@ -49,7 +49,7 @@ def test_runner_executes_every_brief_and_reports(runner):
 def test_a_failing_brief_does_not_stop_the_others(runner, tmp_path):
     """Isolation: one halt must not abort the validation pass."""
     bad = tmp_path / "bad.yaml"
-    bad.write_text("project: Bad\n")            # missing required fields
+    bad.write_text("project: Bad\n", encoding="utf-8")            # missing required fields
     briefs = [bad] + sorted(LIVE_BRIEFS.glob("*.yaml"))[:2]
     report = runner().run(briefs)
     assert report.total == 3
@@ -111,12 +111,12 @@ def test_both_report_formats_are_written(runner, tmp_path):
     runner().run(sorted(LIVE_BRIEFS.glob("*.yaml"))[:1])
     output = tmp_path / "val"
     assert (output / "validation_report.json").exists()
-    markdown = (output / "validation_report.md").read_text()
+    markdown = (output / "validation_report.md").read_text(encoding="utf-8")
     assert markdown.startswith("# CinemaAI — Live Validation Report")
     for heading in ("## Briefs", "## Critique behaviour", "## Agent performance",
                     "## Recommendations", "## Concepts produced"):
         assert heading in markdown
-    parsed = json.loads((output / "validation_report.json").read_text())
+    parsed = json.loads((output / "validation_report.json").read_text(encoding="utf-8"))
     assert set(parsed) >= {"summary", "config", "cost", "critique",
                            "agent_performance", "recommendations", "results"}
 

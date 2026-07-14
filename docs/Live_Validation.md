@@ -102,6 +102,39 @@ judge these:
   the run. With search disabled, check that findings are honestly marked
   `internal_knowledge` rather than dressed up as evidence.
 
+## Windows notes
+
+Reports and artifacts are written as UTF-8 unconditionally, and console output
+degrades safely on legacy code pages — no configuration needed. If you prefer
+full Unicode in the terminal itself:
+
+```powershell
+$env:PYTHONUTF8 = "1"        # optional; improves console rendering only
+```
+
+Artifacts are always full UTF-8 regardless of console settings.
+
+## Model configuration
+
+Models differ in which API parameters they accept. `models.capabilities` in
+`config/default.yaml` records this per model — **Opus 4.7 and 4.8 do not accept
+`temperature`** (sampling parameters were removed), while Sonnet and Haiku do.
+The provider consults this table and omits unsupported parameters.
+
+If you switch to a model not listed there, add an entry:
+
+```yaml
+models:
+  capabilities:
+    your-new-model:
+      sampling: true            # does it accept temperature/top_p/top_k?
+      max_output_tokens: 64000  # its real output ceiling
+```
+
+An unlisted model falls back to `default` (sampling on, 8192 output) rather than
+crashing — but if that assumption is wrong for the model, you will get a 400 with
+the API's exact message, which now reaches you directly.
+
 ## Cache management
 
 Search results cache per project with a TTL (7 days by default).

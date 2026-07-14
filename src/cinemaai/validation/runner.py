@@ -21,6 +21,7 @@ import yaml
 from ..agents.base import AgentExecutionError
 from ..contracts.brief import ClientBrief
 from ..core.config import Config
+from ..core.console import configure_stdio
 from ..core.costs import BudgetExceeded
 from ..observability.metrics import MetricsCollector
 from ..orchestrator.pipeline_m2 import M2Pipeline, PipelineHalt
@@ -35,6 +36,10 @@ class ValidationRunner:
     def __init__(self, *, config: Config, output_dir: Path,
                  mock_fixtures: dict | None = None,
                  emit: Callable[[str], None] = print) -> None:
+        # Safe even when driven as a library rather than through the CLI: the
+        # default emitter prints characters a legacy console cannot encode.
+        if emit is print:
+            configure_stdio()
         self._config = config
         self._output_dir = Path(output_dir)
         self._output_dir.mkdir(parents=True, exist_ok=True)
@@ -57,14 +62,14 @@ class ValidationRunner:
             report.results.append(self._run_one(path))
 
         report.ended_at = time.strftime("%Y-%m-%dT%H:%M:%S")
-        (self._output_dir / "validation_report.json").write_text(report.to_json())
-        (self._output_dir / "validation_report.md").write_text(report.to_markdown())
+        (self._output_dir / "validation_report.json").write_text(report.to_json(), encoding="utf-8")
+        (self._output_dir / "validation_report.md").write_text(report.to_markdown(), encoding="utf-8")
         return report
 
     # ------------------------------------------------------------------ one
     def _run_one(self, path: Path) -> BriefResult:
         try:
-            brief = ClientBrief.model_validate(yaml.safe_load(path.read_text()))
+            brief = ClientBrief.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
         except Exception as exc:                              # noqa: BLE001
             return BriefResult(brief_file=path.name, project=path.stem,
                                run_id="—", status="error",
@@ -96,7 +101,7 @@ class ValidationRunner:
             result.status = "error"
             result.failure_reason = f"{type(exc).__name__}: {exc}"
             (run_dir).mkdir(parents=True, exist_ok=True)
-            (run_dir / "error.txt").write_text(traceback.format_exc())
+            (run_dir / "error.txt").write_text(traceback.format_exc(), encoding="utf-8")
             self._emit(f"    ERROR: {exc}")
 
         result.duration_s = round(time.perf_counter() - started, 1)
@@ -127,7 +132,7 @@ class ValidationRunner:
         trace_path = run_dir / "observability" / "execution_trace.json"
         if not trace_path.exists():
             return
-        trace = json.loads(trace_path.read_text())
+        trace = json.loads(trace_path.read_text(encoding="utf-8"))
         totals = trace.get("totals", {})
         result.cost_gbp = totals.get("cost_gbp", 0.0)
         result.tokens_in = sum(s["tokens_in"] for s in trace["agent_steps"])
@@ -141,18 +146,18 @@ class ValidationRunner:
 
         metrics_path = run_dir / "observability" / "agent_metrics.json"
         if metrics_path.exists():
-            result.agents = json.loads(metrics_path.read_text())
+            result.agents = json.loads(metrics_path.read_text(encoding="utf-8"))
 
         dossier_path = run_dir / "artifacts" / "01_research_dossier.json"
         if dossier_path.exists():
-            dossier = json.loads(dossier_path.read_text())
+            dossier = json.loads(dossier_path.read_text(encoding="utf-8"))
             result.open_questions = len(dossier.get("open_questions", []))
             if result.dossier_confidence is None:
                 result.dossier_confidence = dossier.get("confidence")
 
         assess_path = run_dir / "artifacts" / "01b_research_assessment.json"
         if assess_path.exists():
-            assessment = json.loads(assess_path.read_text())
+            assessment = json.loads(assess_path.read_text(encoding="utf-8"))
             result.credible_sources = sum(
                 1 for s in assessment.get("sources", [])
                 if s.get("useful") and s.get("credibility") in
@@ -162,4 +167,4 @@ class ValidationRunner:
         if isinstance(search, CachingSearchProvider):
             (run_dir / "observability").mkdir(parents=True, exist_ok=True)
             (run_dir / "observability" / "cache_stats.json").write_text(
-                json.dumps(search.stats.to_dict(), indent=2))
+                json.dumps(search.stats.to_dict(), indent=2), encoding="utf-8")

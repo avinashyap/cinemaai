@@ -55,10 +55,10 @@ def test_enabled_search_is_wrapped_in_cache(config, tmp_path):
 
 def test_orchestrator_module_names_no_vendor():
     """Business logic must not reference a vendor. Guards the frozen rule."""
-    source = Path("src/cinemaai/orchestrator/pipeline_m2.py").read_text().lower()
+    source = Path("src/cinemaai/orchestrator/pipeline_m2.py").read_text(encoding="utf-8").lower()
     for vendor in ("anthropic", "openai", "claude", "gpt-", "tavily", "brave"):
         assert vendor not in source, f"vendor '{vendor}' leaked into orchestrator"
-    agents = Path("src/cinemaai/agents/base.py").read_text().lower()
+    agents = Path("src/cinemaai/agents/base.py").read_text(encoding="utf-8").lower()
     for vendor in ("anthropic", "openai", "claude"):
         assert vendor not in agents, f"vendor '{vendor}' leaked into agent runtime"
 

@@ -26,7 +26,8 @@ from ..core.config import Config
 from ..core.costs import CostLedger
 from ..observability.prompts import PromptRegistry
 from ..observability.trace import AgentStep, ExecutionTrace, StepStatus
-from ..providers.base import ReasoningProvider, ReasoningResult
+from ..providers.base import (ModelCapabilities, ProviderRequestError,
+                              ReasoningProvider, ReasoningResult)
 
 
 class AgentExecutionError(RuntimeError):
@@ -112,10 +113,14 @@ class Agent:
         temperature = self._config.temperature_for(self.name)
         max_tokens = self._config.get("models.max_output_tokens", 4096)
         max_retries = self._config.iteration_limits.get("same_tier_retries", 1)
+        capabilities = ModelCapabilities.for_model(
+            model, self._config.get("models.capabilities", {}) or {})
 
         step = self._trace.start_agent(self.name)
         step.model = model
-        step.temperature = temperature
+        # A model that does not accept sampling has no effective temperature;
+        # recording one would be a lie in the trace.
+        step.temperature = temperature if capabilities.sampling else None
         step.prompt_id = prompt.prompt_id
         step.prompt_version = prompt.version
         step.prompt_hash = prompt.content_hash
@@ -130,8 +135,21 @@ class Agent:
             try:
                 result: ReasoningResult = self._provider.complete(
                     model=model, system=system, user=user,
-                    max_tokens=max_tokens, temperature=temperature)
-            except Exception as exc:                      # provider/transport failure
+                    max_tokens=max_tokens, temperature=temperature,
+                    capabilities=capabilities)
+            except ProviderRequestError as exc:
+                # A 4xx is a malformed request, not a flaky one. Retrying an
+                # identical bad request just burns the budget and delays the
+                # diagnosis — fail immediately with the upstream detail.
+                last_error = exc
+                step.error = str(exc)
+                if 400 <= exc.status < 500 and exc.status != 429:
+                    ExecutionTrace.finish_agent(step, started_perf=started_perf,
+                                                status=StepStatus.FAILED)
+                    raise AgentExecutionError(
+                        f"{self.name}: {exc}") from exc
+                continue
+            except Exception as exc:                      # transport failure
                 last_error = exc
                 step.error = f"provider error: {exc}"
                 continue

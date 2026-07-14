@@ -28,11 +28,11 @@ class Config:
     @classmethod
     def load(cls, config_dir: str | Path | None = None) -> "Config":
         base = Path(config_dir or os.environ.get("CINEMAAI_CONFIG_DIR", "config"))
-        data = yaml.safe_load((base / "default.yaml").read_text())
-        pricing = yaml.safe_load((base / "pricing.yaml").read_text())
+        data = yaml.safe_load((base / "default.yaml").read_text(encoding="utf-8"))
+        pricing = yaml.safe_load((base / "pricing.yaml").read_text(encoding="utf-8"))
         local = base / "local.yaml"
         if local.exists():
-            data = _deep_merge(data, yaml.safe_load(local.read_text()) or {})
+            data = _deep_merge(data, yaml.safe_load(local.read_text(encoding="utf-8")) or {})
         return cls(data, pricing)
 
     @classmethod
@@ -99,6 +99,15 @@ class Config:
         if not model:
             raise ConfigError(f"no model configured for tier '{tier}' (agent '{agent}')")
         return model
+
+    def capabilities_for(self, model: str) -> dict:
+        """API capabilities for a model (sampling support, output ceiling).
+
+        Falls back to `models.capabilities.default`, so an unlisted model is
+        assumed conservative-but-working rather than crashing.
+        """
+        table = self.get("models.capabilities", {}) or {}
+        return table.get(model) or table.get("default") or {}
 
     def temperature_for(self, agent: str) -> float:
         specific = self.get(f"models.temperature.{agent}")

@@ -28,6 +28,7 @@ from ..contracts.concept import ApprovedConcept
 from ..contracts.envelope import Brief, Constraints, ProjectRef
 from ..contracts.research import ResearchDossier
 from ..core.config import Config
+from ..core.console import configure_stdio
 from ..core.costs import CostLedger
 from ..observability.knowledge import KnowledgeRegistry
 from ..observability.metrics import MetricsCollector
@@ -452,4 +453,5 @@ class M2Pipeline:
 
 
 def _default_emitter(stage: str, event: str, detail: str = "") -> None:
+    configure_stdio()          # legacy consoles cannot encode the em-dash below
     print(f"[{stage}] {event}" + (f" — {detail}" if detail else ""))

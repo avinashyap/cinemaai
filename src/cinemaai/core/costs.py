@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from .config import Config
+from .console import configure_stdio
 
 
 class BudgetExceeded(RuntimeError):
@@ -110,9 +111,11 @@ class CostLedger:
             if budget.get("enforce"):
                 raise BudgetExceeded(message)
             if not self._warned:
+                configure_stdio()
                 print(f"[budget] WARNING (enforcement disabled): {message}")
                 self._warned = True
         elif not self._warned and total >= ceiling * budget.get("warn_at_fraction", 0.8):
+            configure_stdio()
             print(f"[budget] approaching ceiling: £{total:.2f} of £{ceiling:.2f}")
             self._warned = True
 

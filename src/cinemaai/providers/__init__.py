@@ -3,12 +3,14 @@
 Business logic imports from here — never from a vendor module.
 """
 from .base import (EmbeddingProvider, EmbeddingResult, ImageProvider,
-                   ImageResult, ReasoningProvider, ReasoningResult,
-                   SearchHit, SearchProvider, SearchResult, StorageProvider)
+                   ImageResult, ModelCapabilities, ProviderRequestError,
+                   ReasoningProvider, ReasoningResult, SearchHit,
+                   SearchProvider, SearchResult, StorageProvider)
 from .factory import Providers, UnknownProviderError, build_providers
 
 __all__ = [
     "ReasoningProvider", "ReasoningResult",
+    "ModelCapabilities", "ProviderRequestError",
     "ImageProvider", "ImageResult",
     "EmbeddingProvider", "EmbeddingResult",
     "SearchProvider", "SearchResult", "SearchHit",

@@ -1,5 +1,12 @@
 """ReasoningProvider implementations. Selected by config, never imported
-by business logic."""
+by business logic.
+
+Providers are capability-aware: they consult `ModelCapabilities` before
+building a request rather than assuming every model accepts every parameter.
+This is not a Claude-specific concern — every vendor ships models with
+differing API surfaces, and a provider that hardcodes one surface will 400 the
+moment a model is swapped.
+"""
 from __future__ import annotations
 
 import json
@@ -8,7 +15,21 @@ import time
 
 import httpx
 
-from .base import ReasoningProvider, ReasoningResult
+from .base import (ModelCapabilities, ProviderRequestError, ReasoningProvider,
+                   ReasoningResult)
+
+
+def _upstream_detail(response: httpx.Response) -> str:
+    """Extract the API's own error message. A bare status code is not a
+    diagnosis; the body almost always says exactly what was wrong."""
+    try:
+        payload = response.json()
+    except (ValueError, json.JSONDecodeError):
+        return response.text[:500] or "<empty response body>"
+    error = payload.get("error")
+    if isinstance(error, dict):
+        return f"{error.get('type', 'error')}: {error.get('message', '')}"
+    return json.dumps(payload)[:500]
 
 
 class AnthropicReasoningProvider(ReasoningProvider):
@@ -18,27 +39,56 @@ class AnthropicReasoningProvider(ReasoningProvider):
     URL = "https://api.anthropic.com/v1/messages"
     API_VERSION = "2023-06-01"
 
-    def __init__(self, api_key: str | None = None, timeout_s: float = 180.0) -> None:
+    def __init__(self, api_key: str | None = None,
+                 timeout_s: float = 180.0) -> None:
         self._api_key = api_key or os.environ.get("ANTHROPIC_API_KEY", "")
         if not self._api_key:
             raise RuntimeError(
-                "ANTHROPIC_API_KEY is not set (configure providers.reasoning: mock "
-                "for offline runs)")
+                "ANTHROPIC_API_KEY is not set (configure providers.reasoning: "
+                "mock for offline runs)")
         self._timeout = timeout_s
 
+    def build_request(self, *, model: str, system: str, user: str,
+                      max_tokens: int, temperature: float,
+                      capabilities: ModelCapabilities) -> dict:
+        """Construct the request body for `model`, honouring its capabilities.
+
+        Separated from `complete` so the exact payload is unit-testable without
+        a network call — this bug shipped precisely because it was not.
+        """
+        body: dict = {
+            "model": model,
+            # Never request more than the model can emit, or the API 400s.
+            "max_tokens": min(max_tokens, capabilities.max_output_tokens),
+            "system": system,
+            "messages": [{"role": "user", "content": user}],
+        }
+        # Opus 4.7+ and Fable removed sampling parameters. Sending `temperature`
+        # to a model that does not accept it returns 400 Bad Request.
+        if capabilities.sampling:
+            body["temperature"] = temperature
+        return body
+
     def complete(self, *, model: str, system: str, user: str,
-                 max_tokens: int, temperature: float) -> ReasoningResult:
+                 max_tokens: int, temperature: float,
+                 capabilities: ModelCapabilities | None = None) -> ReasoningResult:
+        capabilities = capabilities or ModelCapabilities()
+        body = self.build_request(model=model, system=system, user=user,
+                                  max_tokens=max_tokens,
+                                  temperature=temperature,
+                                  capabilities=capabilities)
         started = time.perf_counter()
         response = httpx.post(
             self.URL,
             headers={"x-api-key": self._api_key,
                      "anthropic-version": self.API_VERSION,
                      "content-type": "application/json"},
-            json={"model": model, "max_tokens": max_tokens,
-                  "temperature": temperature, "system": system,
-                  "messages": [{"role": "user", "content": user}]},
-            timeout=self._timeout)
-        response.raise_for_status()
+            json=body, timeout=self._timeout)
+
+        if response.status_code >= 400:
+            raise ProviderRequestError(self.name, response.status_code,
+                                       _upstream_detail(response), model)
+
         payload = response.json()
         text = "".join(block.get("text", "")
                        for block in payload.get("content", [])
@@ -52,31 +102,51 @@ class AnthropicReasoningProvider(ReasoningProvider):
 
 
 class OpenAIReasoningProvider(ReasoningProvider):
-    """OpenAI Chat Completions API. Present to prove the abstraction holds
-    for a second vendor; unverified against the live API (see Decisions.md)."""
+    """OpenAI Chat Completions API. Proves the abstraction holds for a second
+    vendor; unverified against the live API (see Decisions.md)."""
 
     name = "openai"
     URL = "https://api.openai.com/v1/chat/completions"
 
-    def __init__(self, api_key: str | None = None, timeout_s: float = 180.0) -> None:
+    def __init__(self, api_key: str | None = None,
+                 timeout_s: float = 180.0) -> None:
         self._api_key = api_key or os.environ.get("OPENAI_API_KEY", "")
         if not self._api_key:
             raise RuntimeError("OPENAI_API_KEY is not set")
         self._timeout = timeout_s
 
+    def build_request(self, *, model: str, system: str, user: str,
+                      max_tokens: int, temperature: float,
+                      capabilities: ModelCapabilities) -> dict:
+        body: dict = {
+            "model": model,
+            "max_tokens": min(max_tokens, capabilities.max_output_tokens),
+            "messages": [{"role": "system", "content": system},
+                         {"role": "user", "content": user}],
+        }
+        if capabilities.sampling:
+            body["temperature"] = temperature
+        return body
+
     def complete(self, *, model: str, system: str, user: str,
-                 max_tokens: int, temperature: float) -> ReasoningResult:
+                 max_tokens: int, temperature: float,
+                 capabilities: ModelCapabilities | None = None) -> ReasoningResult:
+        capabilities = capabilities or ModelCapabilities()
+        body = self.build_request(model=model, system=system, user=user,
+                                  max_tokens=max_tokens,
+                                  temperature=temperature,
+                                  capabilities=capabilities)
         started = time.perf_counter()
         response = httpx.post(
             self.URL,
             headers={"authorization": f"Bearer {self._api_key}",
                      "content-type": "application/json"},
-            json={"model": model, "max_tokens": max_tokens,
-                  "temperature": temperature,
-                  "messages": [{"role": "system", "content": system},
-                               {"role": "user", "content": user}]},
-            timeout=self._timeout)
-        response.raise_for_status()
+            json=body, timeout=self._timeout)
+
+        if response.status_code >= 400:
+            raise ProviderRequestError(self.name, response.status_code,
+                                       _upstream_detail(response), model)
+
         payload = response.json()
         text = payload["choices"][0]["message"]["content"]
         usage = payload.get("usage", {})
@@ -90,9 +160,9 @@ class OpenAIReasoningProvider(ReasoningProvider):
 class MockReasoningProvider(ReasoningProvider):
     """Deterministic provider for tests and offline dry runs.
 
-    Fixtures map agent name -> payload dict, or a list of payloads consumed
-    in order (which lets tests script fail-then-pass critique loops).
-    Agents prefix their system prompt with '<agent> |' for routing.
+    Fixtures map agent name -> payload dict, or a list of payloads consumed in
+    order (which lets tests script fail-then-pass loops). Agents prefix their
+    system prompt with '<agent> |' for routing.
     """
 
     name = "mock"
@@ -101,11 +171,18 @@ class MockReasoningProvider(ReasoningProvider):
         self._fixtures = {k: (list(v) if isinstance(v, list) else [v])
                           for k, v in fixtures.items()}
         self.calls: list[str] = []
+        self.requests: list[dict] = []
 
     def complete(self, *, model: str, system: str, user: str,
-                 max_tokens: int, temperature: float) -> ReasoningResult:
+                 max_tokens: int, temperature: float,
+                 capabilities: ModelCapabilities | None = None) -> ReasoningResult:
+        capabilities = capabilities or ModelCapabilities()
         agent = system.split("|", 1)[0].strip()
         self.calls.append(agent)
+        self.requests.append({"model": model, "agent": agent,
+                              "sampling_sent": capabilities.sampling,
+                              "max_tokens": min(max_tokens,
+                                                capabilities.max_output_tokens)})
         queue = self._fixtures.get(agent)
         if not queue:
             raise KeyError(f"MockReasoningProvider: no fixture for agent '{agent}'")

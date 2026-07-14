@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.3.1 — Production fixes from live validation (2026-07-13)
+
+### Fixed
+- **[CRITICAL] 400 Bad Request on all Opus-tier agents.** The Anthropic provider
+  unconditionally sent `temperature`, but Opus 4.7/4.8 removed sampling
+  parameters — every Strategy/Creative/Critique call 400'd. Providers are now
+  model-capability aware (`models.capabilities` in config): unsupported
+  parameters are omitted and `max_tokens` is clamped to the model's real ceiling.
+- **[CRITICAL] Provider errors were undiagnosable.** A 4xx surfaced as "no
+  contract-valid output after N attempts", hiding the API's own message.
+  `ProviderRequestError` now carries the upstream status and detail, and a 4xx
+  (except 429) fails fast instead of retrying a request that cannot succeed.
+- **[CRITICAL] UnicodeEncodeError on Windows.** Every file read/write now
+  specifies `encoding="utf-8"` (enforced by an AST audit test). Additionally —
+  and this was a *second, distinct bug* the file fix did not cover — console
+  output is now safe on legacy code pages via `configure_stdio()`. Artifacts
+  remain full UTF-8 even when the console degrades to ASCII.
+- Model IDs corrected: `claude-haiku-4-5` (alias) replaces the dated string;
+  pricing added for Opus 4.6/4.7 and Fable 5.
+
+### Added
+- `ModelCapabilities` and `ProviderRequestError` in the provider interface.
+- `core/console.py` — cross-platform console encoding safety.
+- `tests/test_provider_requests.py` — asserts the exact request body, without a
+  network call. The 400 shipped because the payload was never asserted.
+- `tests/test_encoding.py` — cp1252/ASCII regression tests plus a source-tree
+  AST audit that fails if any file I/O omits an encoding.
+- The full suite now passes under a non-UTF-8 locale (`PYTHONUTF8=0 LC_ALL=C`),
+  reproducing the Windows environment.
+
 ## 0.3.0 — Milestone 3.0 (2026-07-13)
 
 ### Added

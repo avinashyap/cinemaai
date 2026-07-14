@@ -49,22 +49,27 @@ def test_execution_trace_is_complete_and_persisted(make_pipeline, client_brief):
         assert step.json_valid is True
         assert step.confidence is not None
         assert step.output_artifact          # every step links to its artifact
-        assert step.temperature is not None
+        # temperature is None for models that do not accept sampling params
+        # (Opus 4.7+); recording a value there would be a lie in the trace.
+        if step.model.startswith("claude-opus-4-8"):
+            assert step.temperature is None
+        else:
+            assert step.temperature is not None
 
     # rejected then approved creative
     creative_steps = trace.steps_for("creative")
     assert [s.status.value for s in creative_steps] == ["rejected", "approved"]
 
-    persisted = json.loads(Path(result.artifacts["trace"]).read_text())
+    persisted = json.loads(Path(result.artifacts["trace"]).read_text(encoding="utf-8"))
     assert persisted["totals"]["agent_steps"] == 7
-    assert Path(result.artifacts["trace_md"]).read_text().startswith("# Execution Trace")
+    assert Path(result.artifacts["trace_md"]).read_text(encoding="utf-8").startswith("# Execution Trace")
 
 
 def test_agent_metrics_and_cost_ledger_are_produced(make_pipeline, client_brief):
     pipeline = make_pipeline()
     result = pipeline.run(client_brief)
 
-    metrics = json.loads(Path(result.artifacts["metrics"]).read_text())
+    metrics = json.loads(Path(result.artifacts["metrics"]).read_text(encoding="utf-8"))
     assert set(metrics) == {"research_plan", "research", "strategy",
                             "creative", "critique"}
     assert metrics["creative"]["executions"] == 2
@@ -72,7 +77,7 @@ def test_agent_metrics_and_cost_ledger_are_produced(make_pipeline, client_brief)
     assert metrics["creative"]["success_rate"] == 0.5
     assert metrics["research"]["json_validation_rate"] == 1.0
 
-    costs = json.loads(Path(result.artifacts["costs"]).read_text())
+    costs = json.loads(Path(result.artifacts["costs"]).read_text(encoding="utf-8"))
     assert costs["calls"] == 7          # plan + research + strategy + 2x(creative+critique)
     assert costs["total_gbp"] > 0
     assert set(costs["by_agent"]) == {"research_plan", "research", "strategy",
@@ -90,7 +95,7 @@ def test_search_enabled_path_records_sources(make_pipeline, client_brief):
 
     assert result.trace.search_steps
     assert search.queries                                  # the provider was driven
-    dossier = json.loads(Path(result.artifacts["research"]).read_text())
+    dossier = json.loads(Path(result.artifacts["research"]).read_text(encoding="utf-8"))
     cited = {f["source_url"] for f in dossier["findings"] if f["source_url"]}
     assert cited <= F.ALLOWED_URLS                         # only real URLs cited
 
@@ -174,7 +179,7 @@ def test_adaptive_research_plans_its_own_queries(make_pipeline, client_brief):
     assert set(search.queries) == planned
     assert Path(result.artifacts["research_plan"]).exists()
 
-    plan = json.loads(Path(result.artifacts["research_plan"]).read_text())
+    plan = json.loads(Path(result.artifacts["research_plan"]).read_text(encoding="utf-8"))
     assert plan["gaps"] and plan["stop_condition"]
     assert plan["queries"][0]["priority"] == "critical"     # critical first
 
@@ -186,7 +191,7 @@ def test_adaptive_research_stops_when_agent_judges_evidence_sufficient(
                              overrides={"search.provider": "static"},
                              search=search)
     result = pipeline.run(client_brief)
-    assessment = json.loads(Path(result.artifacts["research_assessment"]).read_text())
+    assessment = json.loads(Path(result.artifacts["research_assessment"]).read_text(encoding="utf-8"))
     assert assessment["sufficient"] is True
     # one round only: it did not keep searching after declaring sufficiency
     assert len(result.trace.steps_for("research_assess")) == 1
@@ -221,7 +226,7 @@ def test_offline_research_still_plans_and_declares_gaps(make_pipeline,
                                                         client_brief):
     pipeline = make_pipeline()                   # search disabled by default
     result = pipeline.run(client_brief)
-    plan = json.loads(Path(result.artifacts["research_plan"]).read_text())
+    plan = json.loads(Path(result.artifacts["research_plan"]).read_text(encoding="utf-8"))
     assert plan["gaps"]                          # gaps named even with no search
     assert result.trace.steps_for("research_assess") == []   # nothing to assess
 
@@ -254,7 +259,7 @@ def test_quality_bar_can_be_disabled(make_pipeline, client_brief):
 def test_critique_scorecard_is_persisted(make_pipeline, client_brief):
     pipeline = make_pipeline()
     result = pipeline.run(client_brief)
-    critique = json.loads(Path(result.artifacts["critique"]).read_text())
+    critique = json.loads(Path(result.artifacts["critique"]).read_text(encoding="utf-8"))
     assert set(critique["scores"]) == {
         "originality", "emotional_impact", "brand_alignment",
         "strategic_accuracy", "clarity", "memorability", "differentiation",

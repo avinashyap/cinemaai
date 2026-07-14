@@ -51,9 +51,42 @@ knowledge:
 # ------------------------------------------------------------------- models
 models:
   tiers:
-    TINY: "claude-haiku-4-5-20251001"
+    TINY: "claude-haiku-4-5"
     MEDIUM: "claude-sonnet-4-6"
     LARGE: "claude-opus-4-8"
+
+  # Per-model API capabilities. The provider consults this before building a
+  # request; it never assumes a parameter is universally supported.
+  #
+  # Opus 4.7 and 4.8 REMOVED sampling parameters (temperature, top_p, top_k).
+  # Sending `temperature` to them returns 400 Bad Request. Sonnet and Haiku
+  # still accept it. Verified against Anthropic's model catalog on 2026-07-13.
+  #
+  # `default` applies to any model not listed. Supporting a new model is one
+  # entry here plus a pricing line — never a code change.
+  capabilities:
+    default:
+      sampling: true                 # accepts temperature / top_p / top_k
+      max_output_tokens: 8192
+    claude-opus-4-8:
+      sampling: false                # sampling parameters removed in Opus 4.7+
+      max_output_tokens: 128000
+    claude-opus-4-7:
+      sampling: false
+      max_output_tokens: 128000
+    claude-opus-4-6:
+      sampling: true
+      max_output_tokens: 128000
+    claude-fable-5:
+      sampling: false
+      max_output_tokens: 128000
+    claude-sonnet-4-6:
+      sampling: true
+      max_output_tokens: 64000
+    claude-haiku-4-5:
+      sampling: true
+      max_output_tokens: 64000
+
   agent_tiers:
     research_plan: MEDIUM
     research_assess: MEDIUM
@@ -72,6 +105,8 @@ models:
     strategy: 0.6
     creative: 0.9            # creative should reach
     critique: 0.2            # critique should be consistent
+  # Requested output cap. Clamped down to the model's real ceiling by the
+  # provider, so a model with a lower limit can never 400 on this.
   max_output_tokens: 8192
 
 # ------------------------------------------------------------------ prompts

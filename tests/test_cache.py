@@ -36,9 +36,9 @@ def test_expired_entry_is_refetched_not_served(tmp_path):
 def test_ttl_zero_means_never_expire(tmp_path):
     inner, cache = _cached(tmp_path, ttl_seconds=0)
     cache.search(query="q", max_results=5, timeout_s=5)
-    entry = json.loads(next((tmp_path / "cache").glob("*.json")).read_text())
+    entry = json.loads(next((tmp_path / "cache").glob("*.json")).read_text(encoding="utf-8"))
     entry["cached_at"] = 0.0                   # ancient
-    next((tmp_path / "cache").glob("*.json")).write_text(json.dumps(entry))
+    next((tmp_path / "cache").glob("*.json")).write_text(json.dumps(entry), encoding="utf-8")
     assert cache.is_expired(entry) is False
     assert cache.search(query="q", max_results=5, timeout_s=5).cache_hit is True
 

@@ -74,6 +74,38 @@ class SearchResult:
 # --------------------------------------------------------------------------
 # Interfaces
 # --------------------------------------------------------------------------
+@dataclass(frozen=True)
+class ModelCapabilities:
+    """What a given model's API actually accepts.
+
+    Not every model supports every parameter. Opus 4.7+ removed sampling
+    parameters entirely — sending `temperature` to them returns 400. The
+    provider consults capabilities before building a request rather than
+    assuming a universal API surface.
+    """
+    sampling: bool = True            # accepts temperature / top_p / top_k
+    max_output_tokens: int = 8192
+
+    @classmethod
+    def for_model(cls, model: str, table: dict) -> "ModelCapabilities":
+        """Resolve capabilities from a config table, falling back to `default`."""
+        entry = table.get(model) or table.get("default") or {}
+        return cls(sampling=entry.get("sampling", True),
+                   max_output_tokens=entry.get("max_output_tokens", 8192))
+
+
+class ProviderRequestError(RuntimeError):
+    """The provider rejected the request. Carries the upstream detail so the
+    failure is diagnosable rather than an opaque status code."""
+
+    def __init__(self, provider: str, status: int, detail: str,
+                 model: str = "") -> None:
+        self.provider, self.status, self.detail, self.model = (
+            provider, status, detail, model)
+        super().__init__(
+            f"{provider} returned {status} for model '{model}': {detail}")
+
+
 class ReasoningProvider(ABC):
     """Any text-reasoning model (Claude, GPT, Gemini, local, mock...)."""
 
@@ -81,9 +113,17 @@ class ReasoningProvider(ABC):
 
     @abstractmethod
     def complete(self, *, model: str, system: str, user: str,
-                 max_tokens: int, temperature: float) -> ReasoningResult:
-        """Return a single completion. Implementations MUST NOT retry
-        internally — retry policy is owned by the agent runtime."""
+                 max_tokens: int, temperature: float,
+                 capabilities: "ModelCapabilities | None" = None) -> ReasoningResult:
+        """Return a single completion.
+
+        Implementations MUST:
+          - honour `capabilities`: omit parameters the model does not accept,
+            and clamp `max_tokens` to the model's real ceiling;
+          - raise ProviderRequestError with the upstream detail on 4xx, so the
+            caller can diagnose rather than guess;
+          - NOT retry internally — retry policy is owned by the agent runtime.
+        """
 
 
 class ImageProvider(ABC):

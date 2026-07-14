@@ -130,3 +130,43 @@ Format: Decision · Reason · Alternatives · Trade-offs · Date · Version
   briefs before you see the problem. Mitigated by `budget.enforce` and by the
   advice to trial one brief first.
 - **Date:** 2026-07-13 · **Version:** 0.3.0
+
+## D-013 — Providers are model-capability aware
+- **Decision:** a `ModelCapabilities` record (config-driven, per model) tells the
+  provider which parameters a model accepts and its real output ceiling. The
+  provider omits unsupported parameters and clamps `max_tokens`.
+- **Reason:** LIVE BUG. The provider unconditionally sent `temperature`. Opus 4.7
+  and 4.8 **removed sampling parameters**; sending `temperature` to them returns
+  400 Bad Request. Strategy/Creative/Critique (all Opus-tier) failed on every
+  attempt; Research (Sonnet 4.6, which still accepts sampling) passed — exactly
+  the observed failure pattern. Verified against Anthropic's model catalog.
+- **Alternatives:** hardcode a temperature exemption for Opus (breaks on the next
+  model); drop temperature everywhere (loses per-agent tuning on models that do
+  support it — research 0.3 vs creative 0.9 is deliberate).
+- **Trade-offs:** a new model needs a capabilities entry; unlisted models fall
+  back to `default` (sampling on, 8192 out) rather than crashing.
+- **Date:** 2026-07-13 · **Version:** 0.3.1
+
+## D-014 — A 4xx fails fast; only 5xx/429 retry
+- **Decision:** `ProviderRequestError` carries the upstream status and message.
+  A 4xx (except 429) is not retried.
+- **Reason:** a 400 is a malformed request, not a flaky one. Retrying an
+  identical bad request burns budget and buries the diagnosis — the live failure
+  surfaced as "no contract-valid output after 2 attempts", which hid the real
+  cause. The API's own error message now reaches the operator.
+- **Date:** 2026-07-13 · **Version:** 0.3.1
+
+## D-015 — Explicit UTF-8 for files; graceful degradation for consoles
+- **Decision:** every `Path.write_text`/`read_text` specifies `encoding="utf-8"`
+  (enforced by an AST audit test). Separately, `configure_stdio()` makes console
+  output safe, degrading to ASCII equivalents where a legacy console cannot
+  encode a character.
+- **Reason:** LIVE BUG. On Windows, `write_text()` uses cp1252, which cannot
+  encode `→` (U+2192) — reports crashed. Fixing file I/O alone was **not
+  sufficient**: re-running under a legacy locale then died in `print()`, because
+  the filesystem and the console are different encoders.
+- **Key property:** artifacts remain full UTF-8 even when the console degrades.
+  A terminal's limitations must never make the saved reports lossy.
+- **Alternatives:** strip non-ASCII from all output (lossy, and £ matters in a
+  cost report); set `PYTHONUTF8=1` in docs (relies on the operator).
+- **Date:** 2026-07-13 · **Version:** 0.3.1

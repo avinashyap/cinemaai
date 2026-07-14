@@ -183,7 +183,7 @@ class CachingSearchProvider(SearchProvider):
         if self._force:
             self.stats.forced += 1
         elif cache_file.exists():
-            entry = json.loads(cache_file.read_text())
+            entry = json.loads(cache_file.read_text(encoding="utf-8"))
             if self.is_expired(entry):
                 self.stats.expired += 1          # stale: refetch below
             else:
@@ -198,10 +198,11 @@ class CachingSearchProvider(SearchProvider):
 
         result = self._inner.search(query=query, max_results=max_results,
                                     timeout_s=timeout_s)
-        cache_file.write_text(json.dumps({
-            "query": result.query, "provider": result.provider,
-            "cached_at": time.time(),
-            "hits": [h.__dict__ for h in result.hits]}, indent=2))
+        cache_file.write_text(
+            json.dumps({"query": result.query, "provider": result.provider,
+                        "cached_at": time.time(),
+                        "hits": [h.__dict__ for h in result.hits]}, indent=2),
+            encoding="utf-8")
         self.stats.writes += 1
         return result
 
@@ -229,7 +230,7 @@ class CachingSearchProvider(SearchProvider):
         removed = 0
         for path in self._cache_dir.glob("*.json"):
             try:
-                entry = json.loads(path.read_text())
+                entry = json.loads(path.read_text(encoding="utf-8"))
             except (ValueError, OSError):
                 continue
             if self.is_expired(entry):
