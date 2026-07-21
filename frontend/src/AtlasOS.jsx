@@ -885,6 +885,14 @@ class AtlasLogic extends DCLogic {
     }
     this.energyAlpha += (tgtEnergy - this.energyAlpha) * (1 - Math.exp(-2.6 * dt));
     if (this.voiceActive && this.PHASES[this.phaseIdx].name === 'Listening') this.energyAlpha = Math.max(this.energyAlpha, 0.72 + 0.28 * this.micLevel);
+    // Atlas is the visual centre and stays that way. While it speaks, the core
+    // lifts and the surrounding organisation eases back a little — the team
+    // remains present and legible, it simply stops competing with the voice.
+    // Eased rather than switched, so the shift reads as breathing.
+    const focusTarget = this._speaking ? 1 : 0;
+    this._atlasFocus = (this._atlasFocus || 0)
+      + (focusTarget - (this._atlasFocus || 0)) * (1 - Math.exp(-3.4 * dt));
+    if (this._atlasFocus > 0.01) this.energyAlpha = Math.min(1, this.energyAlpha * (1 + 0.22 * this._atlasFocus));
     // ---- Organizational choreography: selection, movement, confidence, tension ----
     const name = dispName;
     const working = name === 'Collaborating' || name === 'Validation' || name === 'Response';
@@ -1219,24 +1227,40 @@ class AtlasLogic extends DCLogic {
         dx += ldx / d * amp; dy += ldy / d * amp;
       }
       const on = a.act > 0.55;
-      // Focus by emphasis, never by relocation. The orbital geometry is fixed —
-      // moving an agent to centre stage would cost the spatial stability that
-      // makes the field feel calm. Attention is directed with light instead:
-      // inactive agents recede a little further, and the specialist Atlas has
-      // actually delegated to lifts above the rest of the engaged set.
-      const idleFade = this._engagedAny ? (0.10 + 0.90 * a.act) : 1;
+      // Focus by emphasis, never by relocation OR removal. The galaxy is the
+      // identity: every specialist stays visible at all times, because the
+      // interface must always say "the team is here", never "the team appears
+      // when needed". Attention is directed with light and scale, and the
+      // floors below are what keep an unengaged specialist present rather than
+      // dimmed out of existence.
+      //
+      //   AT REST      calm, not hidden — the whole organisation is legible
+      //   ENGAGED      collaborators recede but stay clearly there
+      //   LEAD         brighter, slightly larger, slightly more motion
+      const REST_CALM = 0.78;        // conversation mode: quieter, still alive
+      const PRESENCE_FLOOR = 0.55;   // an unengaged specialist never falls below this
+      // While Atlas speaks, the surrounding team steps back by a fixed, gentle
+      // amount — never below the presence floor, so nobody vanishes mid-sentence.
+      const speakingRecess = 1 - 0.18 * (this._atlasFocus || 0) * (1 - a.act);
+      const idleFade = (this._engagedAny
+        ? (PRESENCE_FLOOR + (1 - PRESENCE_FLOOR) * a.act)
+        : REST_CALM) * speakingRecess;
       const isLead = this.primaryT === i;
       // Eased so the lift arrives with the agent's own activation rather than
       // snapping the instant the plan changes.
-      const leadLift = isLead ? 1 + 0.34 * Math.min(1, a.act) : 1;
+      const leadLift = isLead ? 1 + 0.40 * Math.min(1, a.act) : 1;
       let bright = (0.42 + 0.95 * a.act) * sf.alpha * idleFade * leadLift;
       // A slow breath on the lead only — subtle motion that reads as presence,
       // not as a progress indicator.
-      if (isLead && a.act > 0.2) bright *= 1 + 0.05 * Math.sin(this.t * 1.6);
+      if (isLead && a.act > 0.2) bright *= 1 + 0.06 * Math.sin(this.t * 1.6);
+      // Scale is the other half of the emphasis, and it is deliberately small:
+      // the eye reads a 12% size change as focus, while anything larger would
+      // start to feel like the layout moving.
+      const leadScale = isLead ? 1 + 0.12 * Math.min(1, a.act) : 1;
       if (this.bloomK != null && a.act > 0.2) bright *= 1 + 0.45 * Math.sin(this.bloomK * Math.PI); // celebration lift
       if (a.ack > 0.01) bright *= 1 + 0.6 * a.ack;                                                  // acknowledgment nod
       if (a.hoverAmt > 0.01) bright *= 1 + 0.4 * a.hoverAmt;                                         // hover preview
-      this.drawPhenomenon(ctx, a, { x: dx, y: dy, ang: pos.ang }, bright, on);
+      this.drawPhenomenon(ctx, a, { x: dx, y: dy, ang: pos.ang }, bright, on, leadScale);
     }
 
     // ---- Collaboration + energy flow ----
@@ -1371,8 +1395,10 @@ class AtlasLogic extends DCLogic {
     ctx.beginPath(); ctx.arc(this.cx, this.cy, this.R * 0.08 * cs, 0, Math.PI * 2); ctx.fill();
   }
 
-  drawPhenomenon(ctx, a, pos, bright, on) {
-    const R = this.R * (on ? 0.11 : 0.075);
+  drawPhenomenon(ctx, a, pos, bright, on, scale = 1) {
+    // `scale` lifts the specialist Atlas has delegated to. Applied to the radius
+    // only — position is untouched, so the orbital layout never moves.
+    const R = this.R * (on ? 0.11 : 0.075) * scale;
     const type = a.phenom;
     ctx.save();
     ctx.translate(pos.x, pos.y);
@@ -1485,9 +1511,12 @@ class AtlasLogic extends DCLogic {
         // Label prominence follows the same emphasis rule as the phenomena: the
         // lead's name reads clearly, engaged collaborators sit below it, and at
         // rest every label recedes so the resting interface is quiet.
+        // Names stay readable at rest — a first-time viewer should recognise a
+        // named executive team within a second of opening the app. While work
+        // runs, collaborators dim but never disappear; only the lead lifts.
         const isLead = this.primaryT === i;
-        const base = engagedAny ? (0.08 + 0.82 * a.act) : 0.26;
-        const op = Math.max(isLead ? Math.min(1, base + 0.22) : base,
+        const base = engagedAny ? (0.34 + 0.56 * a.act) : 0.46;
+        const op = Math.max(isLead ? Math.min(1, base + 0.24) : base,
                             0.4 + 0.55 * a.hoverAmt);
         const ang = a.angDeg * Math.PI / 180;
         let lx = a._x + Math.cos(ang) * (this.R * 0.16);
