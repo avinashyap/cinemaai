@@ -46,6 +46,49 @@ utterances.
 
 ---
 
+## 1a. Execution modes — classified before anything runs
+
+Atlas decides how much machinery a request deserves BEFORE any of it starts.
+Greeting someone should not wake six specialists, sweep five memory domains and
+open a panel.
+
+| Mode | Triggers | What runs |
+|---|---|---|
+| **Conversation** | greetings, thanks, acknowledgement, farewell, identity, small talk | Atlas answers directly. No orchestration, no memory sweep, no specialists, **no Mission Control**. |
+| **Reasoning** | explain, compare, analyse, research, plan, questions | Memory and knowledge consulted, panel warranted. |
+| **Execution** | create, generate, build, produce, draft, design | Full orchestration — the specialist team collaborates. |
+
+```
+utterance ──▶ classify (pattern-based, NO model call)
+                  │
+      ┌───────────┼────────────┐
+      ▼           ▼            ▼
+ CONVERSATION  REASONING   EXECUTION
+      │           └─────┬──────┘
+      ▼                 ▼
+ answer directly   full lifecycle (§2)
+ 0 events          panel opens
+```
+
+**Why the classifier is not a model call.** A greeting must be answered
+instantly — routing "hi" through a model just to discover it is a greeting adds
+exactly the latency the mode exists to remove. And classification runs on every
+request, so a model call here would be the one unavoidable LLM call in a system
+whose premise is avoiding unavoidable LLM calls.
+
+**Ambiguity resolves upward, never down.** Under-serving a real request is a
+visible failure; over-serving a casual one costs a panel flash. Only utterances
+matching an explicit conversational pattern are routed to Conversation.
+
+Two classification subtleties worth knowing:
+
+- Domain nouns are **not** production verbs. "launch", "film", "script",
+  "edit" and "shoot" are absent from the execution list, because "plan the
+  launch" and "what should we charge for a launch film" are questions about
+  work, not orders to perform it. Including them misrouted both.
+- `make` is qualified (`make a`, `make me`, …). Bare `make` classified "does
+  that make sense" as a production request.
+
 ## 2. Request lifecycle
 
 ```

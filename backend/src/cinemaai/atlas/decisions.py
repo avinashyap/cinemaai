@@ -19,6 +19,7 @@ from typing import Any
 class Route(str, Enum):
     """Where a turn was ultimately answered from."""
 
+    CONVERSATION = "conversation"  # answered directly; no orchestration ran
     MEMORY = "memory"          # a previous answer was reused verbatim
     KNOWLEDGE = "knowledge"    # answered from the knowledge index alone
     TEMPLATE = "template"      # deterministic synthesis, no model

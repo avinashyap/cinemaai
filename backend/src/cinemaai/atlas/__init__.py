@@ -7,6 +7,8 @@ See docs/Atlas.md.
 from __future__ import annotations
 
 from .decisions import DecisionStep, DecisionTrace, Route, Verdict
+from .intent import Intent, Mode
+from .intent import classify as classify_intent
 from .orchestrator import Atlas
 from .policy import MemoryDecisionEngine, PolicyConfig, confidence_for
 from .roster import (AFFINITY, BRIEFS, KNOWLEDGE, MISSION_STAGES, OWNER_IDX,
@@ -14,6 +16,7 @@ from .roster import (AFFINITY, BRIEFS, KNOWLEDGE, MISSION_STAGES, OWNER_IDX,
 
 __all__ = [
     "Atlas", "DecisionStep", "DecisionTrace", "Route", "Verdict",
+    "Intent", "Mode", "classify_intent",
     "MemoryDecisionEngine", "PolicyConfig", "confidence_for",
     "AFFINITY", "BRIEFS", "KNOWLEDGE", "MISSION_STAGES", "OWNER_IDX",
     "SPECIALISTS", "VOICE",

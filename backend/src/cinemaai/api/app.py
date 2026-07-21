@@ -359,6 +359,11 @@ async def atlas_turn(request: Request) -> Response:
                 kind = event.get("type")
                 if kind == "token":
                     yield _frame({"token": event["token"]})
+                elif kind == "intent":
+                    # Which execution mode Atlas chose. Sent before anything
+                    # else so a client can decide whether to expect
+                    # orchestration at all.
+                    yield _frame({"intent": event["intent"]})
                 elif kind == "plan":
                     yield _frame({"plan": event["plan"]})
                 elif kind == "done":

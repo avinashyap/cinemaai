@@ -29,8 +29,11 @@ from typing import Any
 from ..memory import MemoryManager
 from . import narration
 from .decisions import DecisionTrace, Route, Verdict
+from .intent import Mode
+from .intent import classify as classify_intent
 from .policy import MemoryDecisionEngine, PolicyConfig
-from .prompts import compose_atlas_prompt, compose_specialist_prompt
+from .prompts import (compose_atlas_prompt, compose_conversation_prompt,
+                      compose_specialist_prompt, conversation_fallback)
 from .reasoning import (Communication, Reasoning, Retrieval, Selection,
                         Synthesis, brief_for)
 from .roster import MISSIONS, OWNER_IDX, SPECIALISTS
@@ -123,9 +126,29 @@ class Atlas:
         turn_id = uuid.uuid4().hex[:12]
         trace = DecisionTrace(utterance=utterance)
 
+        # ---- 0. What kind of request is this? -----------------------------
+        # Before anything else, and without a model call. Greeting someone
+        # should not wake six specialists or open a panel.
+        intent = classify_intent(utterance)
+        trace.step("What kind of request is this?", Verdict.HIT,
+                   detail=f"{intent.mode.value}: {'; '.join(intent.reasons)}",
+                   score=intent.confidence,
+                   data=intent.to_dict())
+
+        yield {"type": "intent", "intent": intent.to_dict()}
+
+        if intent.mode is Mode.CONVERSATION:
+            async for event in self._run_conversation(utterance, intent, trace,
+                                                      turn_id,
+                                                      session_id=session_id,
+                                                      project=project):
+                yield event
+            return
+
         # Acknowledged before any work begins — this is the first thing the
         # user sees, and it is true the moment it is sent.
-        self._narrate(narration.received(utterance), turn_id)
+        self._narrate(narration.received(utterance, intent.mode.value),
+                      turn_id)
 
         plan = self.orchestrate(utterance)
 
@@ -262,6 +285,51 @@ class Atlas:
             trace.elapsed_ms), turn_id)
         yield {"type": "done", "full": full, "route": trace.route.value,
                "trace": trace.to_dict()}
+        log.info("atlas turn %s", trace.summary())
+
+    async def _run_conversation(self, utterance: str, intent, trace,
+                                turn_id: str, *, session_id: str | None,
+                                project: str | None
+                                ) -> AsyncIterator[dict[str, Any]]:
+        """A conversational turn: Atlas answering directly.
+
+        Nothing is published to the orchestration bus, so Mission Control never
+        opens. No specialists engage, no memory sweep runs, no knowledge is
+        retrieved — none of it would inform "good morning", and all of it would
+        make the reply slower and stranger.
+        """
+        trace.route = Route.CONVERSATION
+
+        if self.stream_fn is None:
+            answer = conversation_fallback(utterance)
+            trace.llm_calls_avoided += 1
+            trace.step("Is an external model available?", Verdict.MISS,
+                       detail="no provider configured; Atlas answered directly")
+            yield {"type": "token", "token": answer}
+        else:
+            trace.llm_calls += 1
+            answer = ""
+            try:
+                async for token in self.stream_fn(
+                        compose_conversation_prompt(utterance)):
+                    answer += token
+                    yield {"type": "token", "token": token}
+            except Exception as exc:  # noqa: BLE001
+                log.exception("atlas: conversation stream failed")
+                trace.step("Did the model respond?", Verdict.MISS,
+                           detail=str(exc))
+                if not answer:
+                    answer = conversation_fallback(utterance)
+                    yield {"type": "token", "token": answer}
+
+        # Persisted so the session reads as one continuous conversation.
+        # Harmless for recall: a greeting cannot clear the replay confidence
+        # bar for a substantive question, because coverage would be near zero.
+        await self._remember(utterance, answer, {"engaged": []},
+                             session_id=session_id, project=project)
+
+        yield {"type": "done", "full": answer,
+               "route": trace.route.value, "trace": trace.to_dict()}
         log.info("atlas turn %s", trace.summary())
 
     async def _remember(self, utterance: str, answer: str, plan: dict, *,

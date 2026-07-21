@@ -52,6 +52,9 @@ export default function MissionControl() {
   const [steps, setSteps] = useState([]);
   const [visible, setVisible] = useState(false);
   const [closing, setClosing] = useState(false);
+  // Which execution mode this turn is running in. Reasoning and execution both
+  // warrant the panel; conversation never reaches here at all.
+  const [mode, setMode] = useState('reasoning');
   const timers = useRef([]);
   // The turn currently being displayed. Events carry a turnId, and anything
   // from a different turn is ignored: with two turns in flight the lines would
@@ -72,7 +75,11 @@ export default function MissionControl() {
 
       const turnId = (evt.payload && evt.payload.turnId) || null;
 
+      // Conversational turns publish nothing at all — Atlas answers directly
+      // with no orchestration behind it, so there is nothing to report and the
+      // panel never opens. That is why there is no 'conversation' case here.
       if (evt.type === 'atlas_received') {
+        setMode((evt.payload && evt.payload.mode) || 'reasoning');
         // New turn: reset rather than append, so the panel always shows the
         // request in flight and never a mix of two.
         clearTimers();
@@ -137,6 +144,15 @@ export default function MissionControl() {
           color: '#6b6660', textTransform: 'uppercase',
         }}>
           Mission Control
+        </span>
+        {/* The mode Atlas selected for this turn. Execution is called out in
+            copper because it means the full specialist team is engaged. */}
+        <span style={{
+          fontFamily: MONO, fontSize: '8px', letterSpacing: '2px',
+          color: mode === 'execution' ? '#c98a4b' : '#5c5751',
+          textTransform: 'uppercase', marginLeft: 'auto',
+        }}>
+          {mode}
         </span>
       </div>
 

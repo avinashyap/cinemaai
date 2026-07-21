@@ -266,12 +266,14 @@ async def test_a_mid_stream_failure_keeps_what_arrived(atlas):
 
 # --------------------------------------------------------------- turn shape
 @pytest.mark.asyncio
-async def test_turn_emits_plan_then_tokens_then_done(atlas):
+async def test_turn_emits_intent_plan_tokens_then_done(atlas):
+    """Intent now precedes the plan: Atlas classifies before it orchestrates."""
     atlas.stream_fn = fake_stream("a", "b")
     events = await collect(atlas.run_turn("plan the launch campaign"))
 
-    assert events[0]["type"] == "plan"
-    assert [e["type"] for e in events[1:-1]] == ["token", "token"]
+    assert events[0]["type"] == "intent"
+    assert events[1]["type"] == "plan"
+    assert [e["type"] for e in events[2:-1]] == ["token", "token"]
     assert events[-1]["type"] == "done"
 
 
@@ -280,7 +282,7 @@ async def test_plan_event_carries_the_fields_the_ui_renders(atlas):
     atlas.stream_fn = fake_stream("x")
     events = await collect(atlas.run_turn("price the launch film"))
 
-    plan = events[0]["plan"]
+    plan = next(e for e in events if e["type"] == "plan")["plan"]
     assert set(plan) == {"userText", "engaged", "primary", "edges", "briefs",
                          "atlas", "sources", "domains"}
     # Brief keys are JSON object keys, therefore strings.

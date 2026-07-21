@@ -63,10 +63,16 @@ class Narration:
         return {"type": self.type, "payload": payload}
 
 
-def received(utterance: str) -> Narration:
-    """Fired the instant the request lands, before any work."""
-    return Narration(ATLAS_RECEIVED, "Reviewing your request.",
-                     {"chars": len(utterance or "")})
+def received(utterance: str, mode: str = "reasoning") -> Narration:
+    """Fired the instant the request lands, before any work.
+
+    Never fired for conversational turns — those bypass orchestration
+    entirely, so there is nothing for a panel to report.
+    """
+    line = ("Reviewing your request." if mode == "reasoning"
+            else "Taking this on.")
+    return Narration(ATLAS_RECEIVED, line,
+                     {"chars": len(utterance or ""), "mode": mode})
 
 
 def memory_searched(domains: int, candidates: int, ms: float) -> Narration:

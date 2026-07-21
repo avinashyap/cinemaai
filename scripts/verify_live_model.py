@@ -127,10 +127,18 @@ async def main() -> int:
                                         - turn_started) * 1000
             events.append(event)
 
-        plan_event = events[0]
         done = events[-1]
 
-        check("plan emitted first", plan_event["type"] == "plan")
+        # Atlas classifies intent before it orchestrates, so the intent event
+        # precedes the plan.
+        check("intent classified first", events[0]["type"] == "intent",
+              f"got {events[0]['type']}")
+        check("a substantive request is not routed to conversation",
+              events[0]["intent"]["mode"] != "conversation",
+              f"mode={events[0]['intent']['mode']}")
+
+        plan_event = next(e for e in events if e["type"] == "plan")
+        check("plan emitted", plan_event["type"] == "plan")
         plan = plan_event["plan"]
         # Sales leads this utterance; verified against engine.js in Phase 3.
         check("routing selected the right lead",
