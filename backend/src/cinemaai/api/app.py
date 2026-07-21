@@ -76,6 +76,22 @@ async def _startup() -> None:
     for line in settings.startup_banner():
         log.info("%s", line)
 
+    # Import anything the Node store left behind before serving a request, so
+    # a user's existing history is never invisible for the first few turns.
+    migrated = await memory_store.migrate_legacy()
+    if any(migrated.values()):
+        log.info("memory      : migrated %s conversations, %s facts from the "
+                 "legacy store", migrated["conversations"], migrated["facts"])
+
+    # Build every collection's index up front — the first user request should
+    # not pay the one-time load cost.
+    await memory_store.manager.warm()
+    stats = await memory_store.stats()
+    log.info("memory      : embedder=%s index=%s records=%s",
+             stats["embedder"],
+             stats["collections"]["conversation"]["index"],
+             sum(c["records"] for c in stats["collections"].values()))
+
 
 # ----------------------------------------------------------------- LLM stream
 @app.post("/api/llm/stream")
@@ -244,6 +260,17 @@ async def memory_facts_add(request: Request) -> Response:
     fact = await memory_store.add_fact(payload.get("text"),
                                        payload.get("tags") or [])
     return JSONResponse(fact)
+
+
+@app.get("/api/memory/stats")
+async def memory_stats() -> Response:
+    """Additive endpoint — introspection for the memory system.
+
+    Not part of the frozen contract; nothing in the frontend calls it. It
+    exists so the configured providers and per-collection record counts are
+    observable without reading the disk.
+    """
+    return JSONResponse(await memory_store.stats())
 
 
 # --------------------------------------------------------------------- health

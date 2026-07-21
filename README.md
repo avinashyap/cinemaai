@@ -21,7 +21,7 @@ interface and the Python reasoning pipeline in one project.
 | `uploads/`  | User-uploaded source material (runtime data, not tracked). |
 | `outputs/`  | Generated deliverables (runtime data, not tracked). |
 | `scripts/`  | Developer and operational scripts. |
-| `docs/`     | Architecture, API, agent and memory documentation. |
+| `docs/`     | Architecture, API, agent and [memory](docs/Memory.md) documentation. |
 | `docker/`   | Container definitions. |
 
 ---
@@ -105,7 +105,7 @@ This repo is mid-migration from two separate projects into one. Progress:
 
 - [x] **Phase 0** — monorepo structure, git history preserved, cruft removed
 - [x] **Phase 1** — FastAPI backend replaces the Node API server
-- [ ] **Phase 2** — persistent memory with embeddings and semantic search
+- [x] **Phase 2** — modular memory: six domains, swappable providers
 - [ ] **Phase 3** — Atlas orchestration moves to Python behind a feature flag
 - [ ] **Phase 4** — agents, knowledge engine, Docker, documentation
 - [ ] **Cleanup** — remove `engine.js` and legacy code once parity is verified

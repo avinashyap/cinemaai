@@ -322,13 +322,6 @@ async def test_facts_round_trip(store):
 
 
 @pytest.mark.asyncio
-async def test_corrupt_index_degrades_to_empty(store):
-    """A truncated index must not take the whole API down."""
-    store.index_file.write_text("{ truncated", encoding="utf-8")
-    assert await store.search("anything") == []
-
-
-@pytest.mark.asyncio
 async def test_store_root_is_independent_of_cwd(tmp_path, monkeypatch):
     """The bug the JS store had: data location followed process.cwd()."""
     store = MemoryStore(root=tmp_path)
@@ -337,7 +330,52 @@ async def test_store_root_is_independent_of_cwd(tmp_path, monkeypatch):
         "sessionId": "s1", "userText": "u", "atlasText": "a",
         "executives": [],
     })
-    assert (tmp_path / "Memory" / "Index" / "index.json").exists()
+    assert (tmp_path / "collections" / "conversation.jsonl").exists()
+
+
+@pytest.mark.asyncio
+async def test_legacy_node_data_is_migrated(tmp_path):
+    """Upgrading must not make an existing user's history vanish."""
+    index_dir = tmp_path / "Memory" / "Index"
+    facts_dir = tmp_path / "Memory" / "Facts"
+    index_dir.mkdir(parents=True)
+    facts_dir.mkdir(parents=True)
+    (index_dir / "index.json").write_text(json.dumps([{
+        "file": "Memory/Conversations/2025/old.json", "ts": 1700000000000,
+        "sessionId": "legacy", "project": "orbit", "executives": ["Mercer"],
+        "tags": ["Mercer"], "summary": "Lead with the prediction gap.",
+        "terms": ["lead", "prediction", "gap"],
+    }]), encoding="utf-8")
+    (facts_dir / "facts.json").write_text(json.dumps([{
+        "id": "1-abc", "text": "prefers cinematic language",
+        "tags": ["style"], "ts": 1700000000001,
+    }]), encoding="utf-8")
+
+    store = MemoryStore(root=tmp_path)
+    moved = await store.migrate_legacy()
+    assert moved == {"conversations": 1, "facts": 1}
+
+    hits = await store.search("prediction gap")
+    assert hits[0]["sessionId"] == "legacy"
+    assert hits[0]["ts"] == 1700000000000
+    # The original path is preserved so the archived file stays reachable.
+    assert hits[0]["file"] == "Memory/Conversations/2025/old.json"
+    assert (await store.list_facts())[0]["text"] == "prefers cinematic language"
+
+
+@pytest.mark.asyncio
+async def test_migration_runs_only_once(tmp_path):
+    facts_dir = tmp_path / "Memory" / "Facts"
+    facts_dir.mkdir(parents=True)
+    (facts_dir / "facts.json").write_text(json.dumps([
+        {"id": "1", "text": "once", "tags": [], "ts": 1}]), encoding="utf-8")
+
+    first = MemoryStore(root=tmp_path)
+    assert (await first.migrate_legacy())["facts"] == 1
+    # A second process must not duplicate everything on restart.
+    second = MemoryStore(root=tmp_path)
+    assert (await second.migrate_legacy())["facts"] == 0
+    assert len(await second.list_facts()) == 1
 
 
 # --------------------------------------------------------------------- health
