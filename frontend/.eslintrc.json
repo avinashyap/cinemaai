@@ -1,0 +1,15 @@
+{
+  "root": true,
+  "parserOptions": { "ecmaVersion": 2022, "sourceType": "module", "ecmaFeatures": { "jsx": true } },
+  "env": { "browser": true, "es2022": true },
+  "globals": { "process": "readonly" },
+  "rules": {
+    "no-undef": "error",
+    "no-dupe-keys": "error",
+    "no-dupe-class-members": "error",
+    "no-unreachable": "error",
+    "no-const-assign": "error",
+    "no-self-compare": "error"
+  },
+  "ignorePatterns": ["dist/", "node_modules/", "server/"]
+}

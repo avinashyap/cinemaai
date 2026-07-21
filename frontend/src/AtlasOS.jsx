@@ -142,7 +142,23 @@ class AtlasLogic extends DCLogic {
     window.addEventListener('resize', this._resize);
     this.resize();
     this.initField();
-    const loop = () => { this.draw(); this.raf = requestAnimationFrame(loop); };
+    // A throw inside draw() used to kill the render loop permanently: the
+    // exception escaped before requestAnimationFrame was queued again, so the
+    // galaxy, the agent labels and the core all froze for the rest of the
+    // session with no visible cause. One bad frame must degrade to a dropped
+    // frame, never to a dead interface — the loop always reschedules itself,
+    // and the first failure is reported once rather than every 16ms.
+    const loop = () => {
+      try {
+        this.draw();
+      } catch (err) {
+        if (!this._drawFailed) {
+          this._drawFailed = true;
+          log.error('render.draw_failed', { message: err && err.message, stack: err && err.stack });
+        }
+      }
+      this.raf = requestAnimationFrame(loop);
+    };
     this.raf = requestAnimationFrame(loop);
   }
   componentWillUnmount() {
@@ -1252,7 +1268,9 @@ class AtlasLogic extends DCLogic {
       const idleFade = (this._engagedAny
         ? (PRESENCE_FLOOR + (1 - PRESENCE_FLOOR) * a.act)
         : REST_CALM) * speakingRecess;
-      const isLead = this.primaryT === i;
+      // Identity comparison, not index: this loop iterates values
+      // (`for (const a of this.agents)`) and has no index in scope.
+      const isLead = this.primaryT != null && this.agents[this.primaryT] === a;
       // Eased so the lift arrives with the agent's own activation rather than
       // snapping the instant the plan changes.
       const leadLift = isLead ? 1 + 0.40 * Math.min(1, a.act) : 1;
