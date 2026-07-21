@@ -118,4 +118,29 @@ check('empty or absent input never counts as an echo', () => {
     'silence while speaking is bleed, not a user');
 });
 
+
+// ---- barge-in must survive a missing meter -----------------------------------
+check('interruption is NEVER rejected when the meter is not running', () => {
+  // getUserMedia denied / still resolving: micLevel sits at 0 forever. An
+  // unguarded energy gate would classify every interruption as bleed and make
+  // barge-in impossible — refusing to listen is worse than stopping too eagerly.
+  const v = classifyResult({ ...base, heard: 'stop, do something else',
+                             micLevel: 0, meterLive: false });
+  assert.equal(v.echo, false, 'must not reject when energy is unmeasurable');
+});
+
+check('echo is still caught by text when the meter is not running', () => {
+  const v = classifyResult({ ...base, meterLive: false,
+                             heard: 'the launch campaign centers on a narrative' });
+  assert.equal(v.echo, true);
+  assert.equal(v.reason, 'text-overlap');
+});
+
+check('the energy gate still applies when the meter IS live', () => {
+  const v = classifyResult({ ...base, heard: 'mumble far away',
+                             micLevel: 0.02, meterLive: true });
+  assert.equal(v.echo, true);
+  assert.equal(v.reason, 'below-echo-floor');
+});
+
 console.log(`\n${passed} echo checks passed.`);

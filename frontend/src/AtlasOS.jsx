@@ -112,10 +112,14 @@ class AtlasLogic extends DCLogic {
       if (evt.type === 'atlas_specialists_selected' && this.refs.pLead) {
         const p = evt.payload || {};
         const others = (p.specialists || []).filter((n) => n !== p.lead);
+        // "A and B and C" reads like a machine listing array elements. Spoken
+        // English puts commas between all but the last pair.
+        const list = others.length > 1
+          ? `${others.slice(0, -1).join(', ')} and ${others[others.length - 1]}`
+          : others[0];
         this.refs.pLead.textContent = p.lead
-          ? (others.length
-              ? `Delegating to ${p.lead}, with ${others.join(' and ')}.`
-              : `Delegating to ${p.lead}.`)
+          ? (others.length ? `I've asked ${p.lead} to lead, with ${list}.`
+                           : `I've asked ${p.lead} to take this.`)
           : 'Handling this myself.';
       }
       this.pushReasoning(line);
@@ -137,7 +141,13 @@ class AtlasLogic extends DCLogic {
     preloadSkills();                    // warm the specialist-skill cache (fire-and-forget)
     this.setupLiveRegion();             // ARIA live region mirroring Atlas's speech
     this.clock = 0; this.lastNow = performance.now();
-    this.setPhase(0);
+    // Atlas starts awake and listening rather than sleeping until clicked. The
+    // first visit to an origin still needs a gesture for microphone permission —
+    // that is a browser rule we cannot opt out of — but once granted, every
+    // later load comes up live. ensureVoice() is safe to call twice, and any
+    // failure leaves the click path exactly as it was.
+    this.setPhase(1);   // Listening, not Sleep
+    this._autoWakeT = setTimeout(() => { try { this.ensureVoice(); } catch (_) {} }, 0);
     this._resize = () => this.resize();
     window.addEventListener('resize', this._resize);
     this.resize();
@@ -166,6 +176,7 @@ class AtlasLogic extends DCLogic {
     window.removeEventListener('resize', this._resize);
     window.removeEventListener('keydown', this._onKey);
     this._voiceWanted = false; this._recRunning = false;
+    if (this._autoWakeT) clearTimeout(this._autoWakeT);
     if (this._recRestartT) clearTimeout(this._recRestartT);
     try { if (this.rec) { this.rec.onend = null; this.rec.abort ? this.rec.abort() : this.rec.stop(); } } catch (_) {}
     if (this._micRaf) cancelAnimationFrame(this._micRaf);
@@ -428,6 +439,8 @@ class AtlasLogic extends DCLogic {
       pendingSpeech: this._pendingSpeech,
       speaking: this._speaking,
       micLevel: this.micLevel,
+      // Only trust the energy gate when the analyser is genuinely running.
+      meterLive: !!this._micAnalyser && this.voiceActive,
       echoFloor: this._echoFloor,
       guardUntil: this._speechGuardUntil,
       now: performance.now(),
@@ -878,9 +891,15 @@ class AtlasLogic extends DCLogic {
       const rest = this.PHASES[this.phaseIdx].name;
     if (autoplay && rest !== 'Sleep') {
       if (rest === 'Listening') {
-        // hold only while the user is genuinely mid-utterance; else flow the runtime
-        const speaking = this.voiceActive && !!this.liveTranscript;
-        if (!speaking && elapsed > dur) {
+        // When the microphone is live, Atlas holds here calmly and waits for the
+        // user — it must never start narrating demo missions to itself while
+        // someone is sitting in front of it. The ambient auto-demo below only
+        // runs in the pure visual showcase (no mic granted), where there is no
+        // real conversation to interrupt.
+        const midUtterance = this.voiceActive && !!this.liveTranscript;
+        if (this.voiceActive) {
+          // live and listening — do nothing; wait for genuine speech
+        } else if (!midUtterance && elapsed > dur) {
           if (!this.plan && this.engine) this.plan = this.engine.orchestrate(this.engine.nextMission(), { remember: false });
           this.setPhase(2);
         }

@@ -126,13 +126,21 @@ const Retrieval = {
   },
 };
 
+// Most specialists Atlas puts on one request. Retrieval returns every document
+// that scored above zero, and a broad brief touches all of them — which woke the
+// whole company for a single question ("Mercer, with Koto and Ines and Nova and
+// Orion and Vale"). A real executive assigns a lead and one or two others; the
+// rest stay on their own work. Docs arrive sorted by relevance, so the cap keeps
+// the strongest signals. Mirrors MAX_ENGAGED in the Python reasoning module.
+const MAX_ENGAGED = 3;
+
 const Selection = {
   // decide which specialists wake, and who leads
   choose(docs) {
     const owners = [];
     for (const d of docs) if (owners.indexOf(d.entry.owner) < 0) owners.push(d.entry.owner);
     // fallback: with no signal, Strategy + Creative convene
-    const activeOwners = owners.length ? owners : ['Strategy', 'Creative'];
+    const activeOwners = (owners.length ? owners : ['Strategy', 'Creative']).slice(0, MAX_ENGAGED);
     const engaged = activeOwners.map(o => OWNER_IDX[o]).filter(i => i != null);
     const primary = engaged[0];
     return { engaged, primary, owners: activeOwners };

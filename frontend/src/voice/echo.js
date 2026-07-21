@@ -72,13 +72,18 @@ export function bargeInFloor(echoFloor) {
  * @param {string} s.pendingSpeech  everything Atlas is saying this turn
  * @param {boolean} s.speaking      is TTS currently producing audio
  * @param {number} s.micLevel       0..1 RMS from the echo-cancelled meter stream
+ * @param {boolean} s.meterLive     is the meter actually reporting? When false the
+ *                                  energy gate is skipped entirely and text overlap
+ *                                  alone decides, so barge-in still works without a
+ *                                  working analyser.
  * @param {number} s.echoFloor      observed bleed level while speaking
  * @param {number} s.guardUntil     timestamp until which trailing reverb is rejected
  * @param {number} s.now            performance.now()
  * @returns {{echo: boolean, reason: string, overlap: number}}
  */
 export function classifyResult({ heard, pendingSpeech, speaking, micLevel,
-                                 echoFloor, guardUntil, now }) {
+                                 echoFloor, guardUntil, now,
+                                 meterLive = false }) {
   const overlap = echoOverlap(heard, pendingSpeech);
   const inGuardWindow = guardUntil != null && now < guardUntil;
 
@@ -92,10 +97,13 @@ export function classifyResult({ heard, pendingSpeech, speaking, micLevel,
     return { echo: true, reason: 'text-overlap', overlap };
   }
 
-  // Energy gate, only while audio is actually playing. Once the utterance has ended
-  // there is no bleed to distinguish from, so text overlap alone decides — otherwise a
-  // quiet, legitimate follow-up right after Atlas finishes would be swallowed.
-  if (speaking && micLevel < bargeInFloor(echoFloor)) {
+  // Energy gate, only while audio is actually playing AND only when the meter is
+  // genuinely reporting. If getUserMedia was denied, is still resolving, or the
+  // analyser never started, micLevel sits at 0 forever — and an unguarded
+  // comparison would then classify EVERY interruption as bleed and make barge-in
+  // impossible. Interrupting must always win when we cannot measure the room:
+  // wrongly stopping Atlas is recoverable, refusing to listen is not.
+  if (speaking && meterLive && micLevel < bargeInFloor(echoFloor)) {
     return { echo: true, reason: 'below-echo-floor', overlap };
   }
 

@@ -57,6 +57,16 @@ class Retrieval:
         return docs, KNOWLEDGE_BY_ID["playbook"]
 
 
+#: Most specialists Atlas will put on a single request.
+#:
+#: Retrieval returns every document that scored above zero, and a broad brief
+#: touches all of them — which woke the entire company for one question and read
+#: as "Mercer, with Koto and Ines and Nova and Orion and Vale". A real executive
+#: assigns a lead and one or two others; the rest stay on their own work. Docs
+#: arrive sorted by relevance, so the cap keeps the strongest signals.
+MAX_ENGAGED = 3
+
+
 class Selection:
     """Decide which specialists wake, and who leads."""
 
@@ -68,7 +78,7 @@ class Selection:
                 owners.append(doc.entry.owner)
 
         # With no signal at all, Strategy and Creative convene.
-        active_owners = owners or ["Strategy", "Creative"]
+        active_owners = (owners or ["Strategy", "Creative"])[:MAX_ENGAGED]
         engaged = [OWNER_IDX[o] for o in active_owners if o in OWNER_IDX]
         primary = engaged[0] if engaged else None
         return engaged, primary, active_owners
