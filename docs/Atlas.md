@@ -99,7 +99,53 @@ utterances.
 
 ---
 
-## 1a. Execution modes — classified before anything runs
+## 1a. The Local Identity Layer
+
+Atlas has permanent self-knowledge — who he is, the personality, CinemaAI's
+mission, every specialist and what each solves, his capabilities, workflows and
+philosophy. This is **not** conversation memory; it is a fixed, versioned layer
+loaded at import (`cinemaai.atlas.identity`, v1.0.0) and answered by
+deterministic pattern matching in **~0.03ms**.
+
+**It sits before everything.** After intent classification, and before memory,
+knowledge or any model, Atlas asks: *can I answer this from what I already know
+about myself?* If yes, the answer is composed locally and the turn ends —
+route `identity`, zero model calls.
+
+```
+utterance → classify intent → IDENTITY? ──yes──▶ answer locally, 0 model calls
+                                   │no
+                                   ▼
+                          memory → knowledge → model
+```
+
+These never reach the cloud:
+
+    Who are you?              Who is Mercer?           How many agents?
+    What can you do?          Who leads strategy?      What does CinemaAI do?
+    What is your mission?     What is your personality?
+    What problems can your team solve?
+
+**Precise, not eager.** The resolver answers only when confident the question is
+about Atlas, the team or the company, and returns None otherwise — so
+"who are our competitors" or "create a launch campaign" fall straight through to
+normal handling. A missed identity question merely costs a model call; a false
+positive would answer a real request with Atlas's biography, so it biases hard
+toward precision.
+
+**Data is the source of truth.** Names and roles are pulled from the shared
+roster (they cannot drift from the ring), and identity-only fields — what each
+specialist solves, the mission, the capabilities — live in `identity.py`.
+Extending the team is a data edit; the resolver composes the prose. Bump
+`IDENTITY_VERSION` on any change. The whole layer is readable at
+`GET /api/atlas/identity`.
+
+Enforced by `tests/test_identity.py`: every specified question resolves, every
+real request falls through, answers stay in Atlas's first-person voice with
+specialists in the third person, and an identity turn is proven never to call
+the model (its test injects a stream that raises if touched).
+
+## 1c. Execution modes — classified before anything runs
 
 Atlas decides how much machinery a request deserves BEFORE any of it starts.
 Greeting someone should not wake six specialists, and **Mission Control must

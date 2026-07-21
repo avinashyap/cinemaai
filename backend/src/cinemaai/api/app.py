@@ -107,6 +107,11 @@ async def _startup() -> None:
              stats["embedder"],
              stats["collections"]["conversation"]["index"],
              sum(c["records"] for c in stats["collections"].values()))
+    from ..atlas import identity as _identity
+    log.info("identity    : local self-knowledge v%s loaded (%s specialists) "
+             "— identity questions never call a model",
+             _identity.IDENTITY_VERSION,
+             len(_identity.SPECIALISTS_IDENTITY))
 
 
 # ----------------------------------------------------------------- LLM stream
@@ -307,6 +312,17 @@ def _atlas_stream_fn(chain: list[str]):
             raise last_error
 
     return stream
+
+
+@app.get("/api/atlas/identity")
+async def atlas_identity() -> Response:
+    """Atlas's Local Identity Layer — versioned, for inspection and tooling.
+
+    The same self-knowledge that answers "who are you" locally, exposed so it
+    can be read without asking. Never involves a model.
+    """
+    from ..atlas import identity as _identity
+    return JSONResponse(_identity.snapshot())
 
 
 @app.post("/api/atlas/plan")

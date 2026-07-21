@@ -27,7 +27,7 @@ from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 from ..memory import MemoryManager
-from . import narration
+from . import identity, narration
 from .decisions import DecisionTrace, Route, Verdict
 from .intent import Mode
 from .intent import classify as classify_intent
@@ -137,6 +137,25 @@ class Atlas:
                    data=intent.to_dict())
 
         yield {"type": "intent", "intent": intent.to_dict()}
+
+        # ---- 0.5. Can Atlas answer this from self-knowledge? --------------
+        # Before memory, before knowledge, before any model. "Who are you",
+        # "who is Mercer", "what does CinemaAI do" are recall of fixed facts,
+        # not reasoning — they must never reach the cloud. Runs for every mode
+        # so a misclassified identity question is still answered for free.
+        known = identity.resolve(utterance)
+        if known is not None:
+            trace.route = Route.IDENTITY
+            trace.llm_calls_avoided += 1
+            trace.step("Can Atlas answer from self-knowledge?", Verdict.HIT,
+                       detail=f"identity: {known.topic}",
+                       data={"topic": known.topic,
+                             "version": known.version})
+            yield {"type": "token", "token": known.text}
+            yield {"type": "done", "full": known.text,
+                   "route": Route.IDENTITY.value, "trace": trace.to_dict()}
+            log.info("atlas turn %s", trace.summary())
+            return
 
         # Conversation and Knowledge are both answered by Atlas directly. Neither
         # publishes an orchestration event, so Mission Control never appears for
