@@ -21,13 +21,14 @@ asserts exactly that against the live JavaScript.
 from __future__ import annotations
 
 import logging
+import re
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 from ..memory import MemoryManager
-from . import identity, narration
+from . import deliverable, identity, narration
 from .decisions import DecisionTrace, Route, Verdict
 from .intent import Mode
 from .intent import classify as classify_intent
@@ -61,6 +62,10 @@ class Atlas:
         #: rather than imported so Atlas stays independent of the HTTP layer;
         #: a None emitter makes every publish a no-op.
         self.emit = emit
+        #: Whether a real creative task produces a full multi-section deliverable
+        #: (the Phase 5 experience) or a single synthesized reply. On by default;
+        #: tests that only care about routing turn it off.
+        self.produce_deliverables = True
         self._mission_cursor = 0
 
     def _narrate(self, narration, turn_id: str | None = None) -> None:
@@ -167,6 +172,17 @@ class Atlas:
                                                 project=project,
                                                 allow_memory_answer=(
                                                     allow_memory_answer)):
+                yield event
+            return
+
+        # A real creative task becomes a real deliverable: the team each
+        # contributes a section and Atlas presents the finished piece, rather
+        # than answering in one paragraph. This is the end-to-end value moment.
+        if (intent.mode is Mode.EXECUTION and self.stream_fn is not None
+                and self.produce_deliverables):
+            async for event in self._run_deliverable(
+                    utterance, trace, turn_id,
+                    session_id=session_id, project=project):
                 yield event
             return
 
@@ -312,6 +328,119 @@ class Atlas:
                "trace": trace.to_dict()}
         log.info("atlas turn %s", trace.summary())
 
+    async def _run_deliverable(self, utterance: str, trace, turn_id: str, *,
+                               session_id: str | None,
+                               project: str | None
+                               ) -> AsyncIterator[dict[str, Any]]:
+        """Produce a full, presentation-ready deliverable, section by section.
+
+        The arc: plan the sections, each engaged specialist writes theirs
+        (concurrently — the collaboration is real and the latency is the
+        slowest one, not the sum), Atlas frames the finished piece. Progress is
+        published to the bus so the presentation surface fills in live; Atlas's
+        spoken narration streams as tokens so the voice leads throughout.
+        """
+        plan = self.orchestrate(utterance)
+        sections = deliverable.plan_sections(plan["engaged"])
+        title, subtitle = deliverable.title_for(utterance)
+        work = deliverable.Deliverable(brief=utterance, title=title,
+                                       subtitle=subtitle, sections=sections)
+        trace.route = Route.LLM
+
+        # ---- Planning ----------------------------------------------------
+        self._narrate(narration.received(utterance, "execution"), turn_id)
+        selected = [s.owner for s in sections]
+        self._narrate(narration.specialists_selected(
+            selected, selected[0] if selected else None), turn_id)
+        self._emit_raw({
+            "type": "atlas_deliverable_started",
+            "payload": {"title": title, "subtitle": subtitle,
+                        "brief": utterance,
+                        "sections": [{"id": s.id, "title": s.title,
+                                      "owner": s.owner, "role": s.role}
+                                     for s in sections]},
+        }, turn_id)
+        yield {"type": "plan", "plan": _plan_wire(plan)}
+
+        # Spoken intro the instant work begins — templated, real names, no
+        # model latency in front of the first word.
+        intro = deliverable.spoken_intro(sections)
+        for token in _word_stream(intro):
+            yield {"type": "token", "token": token}
+
+        # ---- Collaboration: every section, concurrently ------------------
+        from .skills import load_skill  # local: skills are optional/lazy
+
+        async def build(section: deliverable.Section) -> None:
+            idx = OWNER_IDX.get(section.domain)
+            skill = load_skill(section.domain) if idx is not None else None
+            request = deliverable.compose_section_prompt(
+                section, utterance, skill=skill)
+            body = ""
+            try:
+                async for token in self.stream_fn(request):
+                    body += token
+            except Exception:  # noqa: BLE001 — one section must not fail the whole
+                log.exception("deliverable: section %s failed", section.owner)
+            body = body.strip()
+            if not body:
+                body = deliverable.section_fallback(section)
+                section.fallback = True
+            section.body = body
+            trace.llm_calls += 1
+            self._narrate(narration.section_done(section.owner, section.title),
+                          turn_id)
+            self._emit_raw({"type": "atlas_deliverable_section",
+                            "payload": {**section.to_dict()}}, turn_id)
+
+        import asyncio
+        await asyncio.gather(*(build(s) for s in sections))
+
+        # ---- Review: Atlas frames the finished work ----------------------
+        self._narrate(narration.reviewing(), turn_id)
+        summary = ""
+        try:
+            async for token in self.stream_fn(
+                    deliverable.compose_framing_prompt(utterance, sections)):
+                summary += token
+        except Exception:  # noqa: BLE001
+            log.exception("deliverable: framing failed")
+        summary = summary.strip() or deliverable.framing_fallback(
+            utterance, sections)
+        work.summary = summary
+        trace.llm_calls += 1
+
+        # Speak the closing.
+        for token in _word_stream(" " + summary):
+            yield {"type": "token", "token": token}
+
+        # ---- Presentation ------------------------------------------------
+        self._emit_raw({"type": "atlas_deliverable_complete",
+                        "payload": {"summary": summary}}, turn_id)
+        self._narrate(narration.complete(
+            "llm", trace.llm_calls, 0, trace.elapsed_ms), turn_id)
+
+        await self._remember(utterance, f"{intro} {summary}", plan,
+                             session_id=session_id, project=project)
+
+        spoken = f"{intro} {summary}"
+        yield {"type": "done", "full": spoken, "route": Route.LLM.value,
+               "deliverable": work.to_dict(), "trace": trace.to_dict()}
+        log.info("atlas deliverable %s (%s sections) %s",
+                 title, len(sections), trace.summary())
+
+    def _emit_raw(self, event: dict, turn_id: str | None = None) -> None:
+        """Publish a pre-formed bus event (deliverable events carry no `line`)."""
+        if self.emit is None:
+            return
+        try:
+            payload = dict(event.get("payload") or {})
+            if turn_id:
+                payload["turnId"] = turn_id
+            self.emit({"type": event["type"], "payload": payload})
+        except Exception:  # noqa: BLE001
+            log.debug("atlas: raw emit failed", exc_info=True)
+
     async def _run_direct(self, utterance: str, intent, trace,
                           turn_id: str, *, session_id: str | None,
                           project: str | None,
@@ -422,6 +551,15 @@ class Atlas:
     def specialist_prompt(self, idx: int, utterance: str,
                           skill: str | None = None) -> str:
         return compose_specialist_prompt(idx, utterance, skill)
+
+
+def _word_stream(text: str):
+    """Yield a string as word-sized tokens, so spoken narration streams and the
+    caption reveals naturally rather than appearing all at once."""
+    parts = re.split(r"(\s+)", text)
+    for part in parts:
+        if part:
+            yield part
 
 
 def _summarize(text: str) -> str:

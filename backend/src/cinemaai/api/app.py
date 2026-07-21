@@ -383,9 +383,14 @@ async def atlas_turn(request: Request) -> Response:
                 elif kind == "plan":
                     yield _frame({"plan": event["plan"]})
                 elif kind == "done":
-                    yield _frame({"done": True, "full": event["full"],
-                                  "route": event["route"],
-                                  "trace": event["trace"]})
+                    frame = {"done": True, "full": event["full"],
+                             "route": event["route"],
+                             "trace": event["trace"]}
+                    # A creative task carries the finished deliverable on the
+                    # done frame; the client ignores the key when absent.
+                    if event.get("deliverable"):
+                        frame["deliverable"] = event["deliverable"]
+                    yield _frame(frame)
         except Exception as exc:  # noqa: BLE001
             log.exception("atlas turn failed")
             yield _frame({"error": str(exc)})

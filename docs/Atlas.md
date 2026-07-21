@@ -145,6 +145,36 @@ real request falls through, answers stay in Atlas's first-person voice with
 specialists in the third person, and an identity turn is proven never to call
 the model (its test injects a stream that raises if touched).
 
+## 1d. Deliverable production — the end-to-end experience
+
+A real creative task is not answered in a paragraph. When intent is EXECUTION,
+Atlas produces a structured, presentation-ready deliverable:
+
+    Conversation → Planning → Collaboration → Creation → Review → Presentation
+
+  * PLANNING — the plan's engaged specialists (capped at 3) become the section
+    shells: Positioning & Strategy, Creative Direction, Production Plan, …
+  * COLLABORATION — each specialist writes their real section, CONCURRENTLY, so
+    the latency is the slowest one, not the sum. Grounded in that specialist's
+    skill file when present, their domain brief otherwise.
+  * CREATION — sections stream to the presentation surface live via the bus
+    (`atlas_deliverable_section`), so the user watches the work assemble.
+  * REVIEW — Atlas frames the finished piece in one closing call.
+  * PRESENTATION — the frontend renders it as a designed document in CinemaAI's
+    visual language (`DeliverablePresentation.jsx`), never raw markdown: model
+    headings, bold and bullets are converted to styled elements.
+
+Atlas narrates throughout: a templated intro is spoken the instant work begins
+(real names, zero model latency in front of the first word), then the closing is
+spoken over the finished piece. Every section is attributed to the specialist
+who made it, but the header credits Atlas as director and the voice is always
+his — the user watches one project led by Atlas.
+
+Robust by construction: one failed section falls back to real in-domain text
+rather than sinking the deliverable, and with no key the whole document is
+produced from fallbacks so it is demoable offline. The `done` frame carries the
+full deliverable; clients that do not render it ignore the key.
+
 ## 1c. Execution modes — classified before anything runs
 
 Atlas decides how much machinery a request deserves BEFORE any of it starts.

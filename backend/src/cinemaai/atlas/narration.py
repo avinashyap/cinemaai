@@ -31,6 +31,8 @@ ATLAS_PLAN_READY = "atlas_plan_ready"
 ATLAS_MODEL_CALLED = "atlas_model_called"
 ATLAS_RESPONDING = "atlas_responding"
 ATLAS_COMPLETE = "atlas_complete"
+ATLAS_SECTION_DONE = "atlas_section_done"
+ATLAS_REVIEWING = "atlas_reviewing"
 
 
 def _join(names: list[str]) -> str:
@@ -146,3 +148,14 @@ def complete(route: str, llm_calls: int, avoided: int,
     return Narration(ATLAS_COMPLETE, line,
                      {"route": route, "llmCalls": llm_calls,
                       "llmCallsAvoided": avoided, "ms": round(ms, 2)})
+
+
+def section_done(owner: str, title: str) -> Narration:
+    """Fired as one specialist's section of a deliverable lands."""
+    return Narration(ATLAS_SECTION_DONE, f"{owner} finished {title.lower()}.",
+                     {"owner": owner, "title": title})
+
+
+def reviewing() -> Narration:
+    """Fired when Atlas assembles the sections into the finished piece."""
+    return Narration(ATLAS_REVIEWING, "Pulling it together.", {})
