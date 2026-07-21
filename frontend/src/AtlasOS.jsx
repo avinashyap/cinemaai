@@ -188,6 +188,7 @@ class AtlasLogic extends DCLogic {
     window.removeEventListener('keydown', this._onKey);
     this._voiceWanted = false; this._recRunning = false;
     if (this._autoWakeT) clearTimeout(this._autoWakeT);
+    if (this._eotDebounce) clearTimeout(this._eotDebounce);
     if (this._gestureWake) {
       window.removeEventListener('pointerdown', this._gestureWake);
       window.removeEventListener('keydown', this._gestureWake);
@@ -499,12 +500,35 @@ class AtlasLogic extends DCLogic {
       if (this._speaking) log.info('voice.barge_in', { micLevel: Number((this.micLevel || 0).toFixed(3)) });
       this.bargeIn();
     }
-    this.liveTranscript = heard;
-    if (final) { log.info('stage.voice_detected', { chars: heard.length }); this.endOfTurn(final.trim()); }
+    // Accumulate finalized speech across brief pauses. The Web Speech API
+    // finalizes a segment whenever it detects a short silence, so a mid-sentence
+    // breath ("build a concept for a company called… one stop") arrives as two
+    // finals. Firing on the first one starts work on half a request — which is
+    // exactly the "it began before I finished" bug. Instead we buffer the finals
+    // and only end the turn after the user has genuinely stopped.
+    if (final) this._finalBuf = ((this._finalBuf || '') + ' ' + final).trim();
+    this.liveTranscript = ((this._finalBuf || '') + ' ' + interim).trim() || heard;
+
+    // Debounced end-of-turn: any new speech (interim or final) resets the timer,
+    // so it only fires after a real pause. Interim-only speech still ends the
+    // turn if the recognizer never finalizes.
+    if (this._eotDebounce) clearTimeout(this._eotDebounce);
+    const SILENCE_MS = this._EOT_SILENCE_MS || 1000;
+    const trailingInterim = interim.trim();
+    this._eotDebounce = setTimeout(() => {
+      this._eotDebounce = null;
+      const utt = (this._finalBuf || trailingInterim || '').trim();
+      this._finalBuf = '';
+      if (utt) { log.info('stage.voice_detected', { chars: utt.length }); this.endOfTurn(utt); }
+    }, SILENCE_MS);
   }
 
   bargeIn() {
     try { AtlasSpeech.cancel(); } catch (_) {}  // instant stop
+    // A barge-in starts a fresh utterance; drop any half-accumulated one and its
+    // pending end-of-turn so the new speech is judged on its own.
+    if (this._eotDebounce) { clearTimeout(this._eotDebounce); this._eotDebounce = null; }
+    this._finalBuf = '';
     if (this._eotT) { clearTimeout(this._eotT); this._eotT = null; }  // cancel any pending turn advance
     if (this._watchdogT) { clearTimeout(this._watchdogT); this._watchdogT = null; }   // barge-in invalidates any pending watchdog
     this._turnId = (this._turnId || 0) + 1;   // invalidate any in-flight speaking / LLM turn
@@ -524,10 +548,21 @@ class AtlasLogic extends DCLogic {
     log.info('perf.end_of_turn', { utterance });
     // Wake word + control / courtesy utterances answer instantly, ahead of any LLM call.
     // Task-initiating utterances (build, plan, show, status…) fall through to the full pipeline.
+    //
+    // Control words only count as commands when they are a SHORT, STANDALONE
+    // utterance — "stop", "cancel that", "pause". A content word like "stop" or
+    // "cancel" inside a real task ("build a concept for a company called One
+    // Stop", "design a cancellation flow") must never halt Atlas. Word count is
+    // the discriminator: a command is brief; a brief with the word in it is not.
+    const trimmed = utterance.trim();
+    const wordCount = trimmed.split(/\s+/).filter(Boolean).length;
+    const isBrief = wordCount <= 4;
+    const isControlCommand = isBrief
+      && /^(atlas[,\s]+)?(stop|halt|pause|cancel|abort)\b/i.test(trimmed);
+    const isCourtesy = isBrief && /^(atlas[,\s]+)?(thanks|thank you)\b/i.test(trimmed);
     const ack = acknowledge(utterance);
-    const terminalAck = /^\s*atlas[.!?]?\s*$/i.test(utterance)
-      || /\b(stop|halt|pause|cancel|abort)\b/i.test(utterance)
-      || /\b(thanks|thank you)\b/i.test(utterance);
+    const terminalAck = /^\s*atlas[.!?]?\s*$/i.test(trimmed)
+      || isControlCommand || isCourtesy;
     if (ack && terminalAck) {
       this.atlasResonance();
       this.speak(ack, this.engine ? this.engine.atlasVoice() : { rate: 1.06, pitch: 0.8 }, () => {});
