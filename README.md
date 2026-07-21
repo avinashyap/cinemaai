@@ -56,12 +56,19 @@ built-in templated responses and the interface behaves normally.
 Two processes, in separate terminals:
 
 ```bash
-# API server — holds every vendor key; the browser never sees one
-cd frontend && npm run server
+# API server (FastAPI) — holds every vendor key; the browser never sees one
+cinemaai-api                      # or: cd frontend && npm run server
 
 # UI — proxies /api to the server above
 cd frontend && npm run dev
 ```
+
+The legacy Node API server is retained but no longer used. It remains
+available as `npm run server:legacy` until Phase 3 parity is signed off, for
+the same reason `engine.js` does.
+
+Interactive API documentation is served at
+<http://localhost:8787/api/docs>.
 
 The UI is served at <http://localhost:5173> and proxies `/api` to
 <http://localhost:8787>.
@@ -97,7 +104,7 @@ See [`docs/`](docs/) for the full architecture documentation.
 This repo is mid-migration from two separate projects into one. Progress:
 
 - [x] **Phase 0** — monorepo structure, git history preserved, cruft removed
-- [ ] **Phase 1** — FastAPI backend replaces the Node API server
+- [x] **Phase 1** — FastAPI backend replaces the Node API server
 - [ ] **Phase 2** — persistent memory with embeddings and semantic search
 - [ ] **Phase 3** — Atlas orchestration moves to Python behind a feature flag
 - [ ] **Phase 4** — agents, knowledge engine, Docker, documentation

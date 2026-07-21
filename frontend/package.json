@@ -6,7 +6,8 @@
   "description": "CinemaAI — an AI Operating System for Creative Intelligence. Atlas coordinates a living organization of specialist agents.",
   "scripts": {
     "dev": "vite",
-    "server": "node server/index.js",
+    "server": "python -m cinemaai.api.server",
+    "server:legacy": "node server/index.js",
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "echo \"no typescript in this project\"",

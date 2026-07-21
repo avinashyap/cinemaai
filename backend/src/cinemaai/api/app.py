@@ -1,0 +1,270 @@
+"""CinemaAI HTTP API — the single backend the browser talks to.
+
+Replaces frontend/server/index.js endpoint for endpoint. The wire contract is
+identical, so the frontend needs no change beyond pointing its dev proxy here.
+
+Contract notes that are load-bearing (BackendProvider.js asserts on these):
+
+  * Every stream must carry Content-Type: text/event-stream. The client throws
+    a specific, actionable error if it sees anything else, because a proxy
+    misroute otherwise looks like "Atlas silently didn't respond".
+  * Frames are `data: {json}\\n\\n` carrying {token} | {done, full} | {error}.
+  * The provider chain fails over only BEFORE the first token. Once a token has
+    been sent the answer is already streaming into the UI, so switching
+    providers mid-answer would splice two different responses together.
+
+This is the ONLY place vendor API keys are read. Nothing reaches the browser.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import time
+from collections.abc import AsyncIterator
+from typing import Any
+
+from fastapi import FastAPI, Request, Response
+from fastapi.responses import JSONResponse, StreamingResponse
+
+from . import __version__
+from .events import event_bus
+from .llm_providers import PROVIDERS, ProviderError
+from .memory_store import memory_store
+from .settings import settings
+
+log = logging.getLogger("cinemaai.api")
+
+SSE_HEADERS = {
+    "Cache-Control": "no-cache",
+    "Connection": "keep-alive",
+    # Nginx and friends buffer proxied responses by default, which destroys
+    # token-by-token streaming. This opts out.
+    "X-Accel-Buffering": "no",
+}
+
+# How long an orchestration stream may sit silent before a keepalive comment.
+_HEARTBEAT_SECONDS = 15.0
+
+
+def _frame(payload: dict[str, Any]) -> str:
+    """One SSE frame, byte-identical to the Node server's output."""
+    return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
+def _dbg(*args: Any) -> None:
+    if settings.debug:
+        log.info("[cai-debug] %s", " ".join(str(a) for a in args))
+
+
+app = FastAPI(
+    title="CinemaAI API",
+    version=__version__,
+    docs_url="/api/docs",
+    openapi_url="/api/openapi.json",
+)
+
+
+@app.on_event("startup")
+async def _startup() -> None:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+    )
+    log.info("cinemaai api %s listening on %s:%s",
+             __version__, settings.host, settings.port)
+    for line in settings.startup_banner():
+        log.info("%s", line)
+
+
+# ----------------------------------------------------------------- LLM stream
+@app.post("/api/llm/stream")
+async def llm_stream(request: Request) -> Response:
+    try:
+        payload = await request.json()
+    except (json.JSONDecodeError, ValueError):
+        _dbg("BODY parse failed")
+        return Response(content="bad json", status_code=400)
+
+    chain = payload.get("providerChain") or ["openai"]
+    if not isinstance(chain, list) or not chain:
+        chain = ["openai"]
+    _dbg("CHAIN selected", chain)
+
+    async def generate() -> AsyncIterator[str]:
+        last_error: Exception | None = None
+        started = time.perf_counter()
+
+        for name in chain:
+            provider = PROVIDERS.get(name)
+            if provider is None:
+                last_error = ProviderError(f'Unknown provider "{name}"')
+                _dbg("PROVIDER unknown", name)
+                continue
+
+            saw_token = False
+            full = ""
+            try:
+                async for token in provider(payload):
+                    if not saw_token:
+                        saw_token = True
+                        _dbg("FIRST TOKEN", name,
+                             f"{(time.perf_counter() - started) * 1000:.0f}ms")
+                    full += token
+                    yield _frame({"token": token})
+
+                _dbg("PROVIDER completed", name, f"chars={len(full)}")
+                yield _frame({"done": True, "full": full})
+                return
+
+            except ProviderError as exc:
+                last_error = exc
+                _dbg("PROVIDER failed", name, str(exc))
+                if saw_token:
+                    # Already streaming — never splice in another provider.
+                    _dbg("STOPPING chain: token already sent")
+                    break
+            except Exception as exc:  # noqa: BLE001 — must not kill the stream
+                last_error = exc
+                log.exception("provider %s raised", name)
+                if saw_token:
+                    break
+
+        message = str(last_error) if last_error else "All providers failed."
+        _dbg("CHAIN exhausted", message)
+        yield _frame({"error": message})
+
+    return StreamingResponse(generate(), media_type="text/event-stream",
+                             headers=SSE_HEADERS)
+
+
+# --------------------------------------------------------------- orchestration
+@app.get("/api/orchestrate/stream")
+async def orchestrate_stream(request: Request) -> Response:
+    queue = event_bus.subscribe()
+
+    async def generate() -> AsyncIterator[str]:
+        try:
+            # The client skips any frame starting with ':' — this is the
+            # connection-open comment the Node server sent.
+            yield ": connected\n\n"
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    event = await asyncio.wait_for(
+                        queue.get(), timeout=_HEARTBEAT_SECONDS)
+                except asyncio.TimeoutError:
+                    # An idle SSE connection that sends nothing gets reaped by
+                    # proxies and load balancers, and the browser then silently
+                    # stops receiving orchestration events. A comment frame
+                    # keeps it alive; bridge.js ignores any ':' frame. The
+                    # timeout also gives the loop a regular chance to notice a
+                    # disconnect and exit.
+                    yield ": heartbeat\n\n"
+                    continue
+                yield _frame(event)
+        finally:
+            event_bus.unsubscribe(queue)
+
+    return StreamingResponse(generate(), media_type="text/event-stream",
+                             headers=SSE_HEADERS)
+
+
+@app.post("/api/orchestrate/emit")
+async def orchestrate_emit(request: Request) -> Response:
+    try:
+        event = await request.json()
+    except (json.JSONDecodeError, ValueError):
+        return Response(content="bad json", status_code=400)
+    _dbg("ORCH EVENT", event.get("type"))
+    event_bus.publish(event)
+    return Response(status_code=204)
+
+
+# --------------------------------------------------------------------- memory
+@app.post("/api/memory/save")
+async def memory_save(request: Request) -> Response:
+    try:
+        payload = await request.json()
+    except (json.JSONDecodeError, ValueError):
+        return Response(content="bad json", status_code=400)
+    try:
+        return JSONResponse(await memory_store.save_conversation(payload))
+    except Exception:  # noqa: BLE001
+        log.exception("memory save failed")
+        return Response(content="memory save failed", status_code=500)
+
+
+@app.get("/api/memory/search")
+async def memory_search(request: Request) -> Response:
+    params = request.query_params
+
+    def _as_int(name: str) -> int | None:
+        raw = params.get(name)
+        if raw in (None, "", "undefined"):
+            return None
+        try:
+            return int(float(raw))
+        except ValueError:
+            return None
+
+    # URLSearchParams serializes an absent filter as the string "undefined";
+    # treating that as a real value would filter every result away.
+    def _as_str(name: str) -> str | None:
+        raw = params.get(name)
+        return None if raw in (None, "", "undefined") else raw
+
+    filters = {
+        "project": _as_str("project"),
+        "executive": _as_str("executive"),
+        "from": _as_int("from"),
+        "to": _as_int("to"),
+        "limit": _as_int("limit"),
+    }
+    try:
+        results = await memory_store.search(params.get("q") or "", filters)
+        return JSONResponse({"results": results})
+    except Exception:  # noqa: BLE001
+        log.exception("memory search failed")
+        return Response(content="memory search failed", status_code=500)
+
+
+@app.get("/api/memory/facts")
+async def memory_facts_list() -> Response:
+    return JSONResponse({"facts": await memory_store.list_facts()})
+
+
+@app.post("/api/memory/facts")
+async def memory_facts_add(request: Request) -> Response:
+    try:
+        payload = await request.json()
+    except (json.JSONDecodeError, ValueError):
+        return Response(content="bad json", status_code=400)
+    fact = await memory_store.add_fact(payload.get("text"),
+                                       payload.get("tags") or [])
+    return JSONResponse(fact)
+
+
+# --------------------------------------------------------------------- health
+@app.get("/api/health")
+async def health() -> Response:
+    """Not in the Node server — added for Docker health checks in Phase 4."""
+    return JSONResponse({
+        "status": "ok",
+        "version": __version__,
+        "providers": settings.configured_providers(),
+        "memoryRoot": str(settings.memory_root),
+        "orchestrationSubscribers": event_bus.subscriber_count,
+    })
+
+
+# The Node server answered any OPTIONS with a bare 204 and 404'd everything
+# else. This must be middleware, not a catch-all `@app.options("/{path:path}")`
+# route: registering that route makes every unknown path *exist* for OPTIONS,
+# so a GET to it returns 405 Method Not Allowed instead of 404.
+@app.middleware("http")
+async def _options_shortcircuit(request: Request, call_next):
+    if request.method == "OPTIONS":
+        return Response(status_code=204)
+    return await call_next(request)
