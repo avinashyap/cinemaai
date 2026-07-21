@@ -62,8 +62,12 @@ class ValidationRunner:
             report.results.append(self._run_one(path))
 
         report.ended_at = time.strftime("%Y-%m-%dT%H:%M:%S")
-        (self._output_dir / "validation_report.json").write_text(report.to_json(), encoding="utf-8")
-        (self._output_dir / "validation_report.md").write_text(report.to_markdown(), encoding="utf-8")
+        # newline="" writes exactly the bytes given. Python's text mode
+        # otherwise rewrites every LF as CRLF on Windows, so the same run
+        # produced byte-different reports on Windows and Linux, breaking
+        # checksums, diffs, and a round-trip assertion in test_encoding.
+        (self._output_dir / "validation_report.json").write_text(report.to_json(), encoding="utf-8", newline="")
+        (self._output_dir / "validation_report.md").write_text(report.to_markdown(), encoding="utf-8", newline="")
         return report
 
     # ------------------------------------------------------------------ one
@@ -101,7 +105,8 @@ class ValidationRunner:
             result.status = "error"
             result.failure_reason = f"{type(exc).__name__}: {exc}"
             (run_dir).mkdir(parents=True, exist_ok=True)
-            (run_dir / "error.txt").write_text(traceback.format_exc(), encoding="utf-8")
+            (run_dir / "error.txt").write_text(traceback.format_exc(), encoding="utf-8",
+                                         newline="")
             self._emit(f"    ERROR: {exc}")
 
         result.duration_s = round(time.perf_counter() - started, 1)
@@ -167,4 +172,5 @@ class ValidationRunner:
         if isinstance(search, CachingSearchProvider):
             (run_dir / "observability").mkdir(parents=True, exist_ok=True)
             (run_dir / "observability" / "cache_stats.json").write_text(
-                json.dumps(search.stats.to_dict(), indent=2), encoding="utf-8")
+                json.dumps(search.stats.to_dict(), indent=2),
+                encoding="utf-8", newline="")
