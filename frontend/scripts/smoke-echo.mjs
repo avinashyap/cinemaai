@@ -1,12 +1,17 @@
 // CinemaAI — self-echo rejection checks
 //
-// Atlas must never interrupt itself because of its own TTS, and must ALWAYS yield to a
-// real person. Those two requirements pull in opposite directions, so both are asserted
-// here — a guard that rejects everything would pass the first and fail the user.
+// Two requirements pull in opposite directions and both must hold:
+//   * Atlas must never interrupt himself because of his own TTS bleeding back in.
+//   * Atlas must ALWAYS stop when a real person speaks over him.
+//
+// The decision turns on NOVELTY: did the user contribute words Atlas is not
+// saying? During a real barge-in the mic hears both voices, so the transcript
+// contains echo AND the user's own words — any novel content means a person is
+// there. Pure echo (Atlas alone) is the only thing rejected.
 //
 //   npm run smoke:echo
 import assert from 'node:assert/strict';
-import { classifyResult, echoOverlap, bargeInFloor } from '../src/voice/echo.js';
+import { classifyResult, novelty, echoOverlap } from '../src/voice/echo.js';
 
 let passed = 0;
 const check = (name, fn) => {
@@ -18,129 +23,89 @@ const ATLAS_IS_SAYING =
   'The launch campaign centers on a narrative of transformation and connection. '
   + 'Mercer outlined a multi-channel approach across social and email.';
 
-const base = {
-  pendingSpeech: ATLAS_IS_SAYING,
-  speaking: true,
-  micLevel: 0.05,      // loudspeaker bleed on an echo-cancelled stream
-  echoFloor: 0.05,
-  guardUntil: 0,
-  now: 1000,
-};
+const base = { pendingSpeech: ATLAS_IS_SAYING, speaking: true, guardUntil: 0, now: 1000 };
 
-// ---- the regression that motivated this ------------------------------------
-check('a long echoed sentence is rejected (old guard capped at 12 chars)', () => {
-  const heard = 'the launch campaign centers on a narrative of transformation';
-  assert.equal(heard.length > 12, true, 'fixture must exceed the old cap');
+// ---- barge-in must win, even mixed with echo (the reported bug) -------------
+check('interruption wins even when the transcript is mostly Atlas echo', () => {
+  // Realistic barge-in capture: the user's words plus Atlas bleeding back in.
+  const heard = 'no stop do the pricing instead the launch campaign centers on a narrative';
   const v = classifyResult({ ...base, heard });
-  assert.equal(v.echo, true);
-  assert.equal(v.reason, 'text-overlap');
+  assert.equal(v.echo, false, 'must not reject — the user contributed novel words');
+  assert.equal(v.reason, 'barge-in');
 });
 
-check('echo is caught despite ASR casing and punctuation differences', () => {
-  const heard = 'MERCER OUTLINED a Multi Channel approach, across social and email!';
-  assert.equal(classifyResult({ ...base, heard }).echo, true);
-});
-
-check('echo is caught despite ASR word errors', () => {
-  // "Mercer" misheard as "mercy", "multi-channel" split — still mostly Atlas's words.
-  const heard = 'mercy outlined a multi channel approach across social and femail';
-  assert.equal(classifyResult({ ...base, heard }).echo, true);
-});
-
-// ---- genuine interruption must survive -------------------------------------
-check('a loud, unrelated interruption is NOT rejected', () => {
-  const v = classifyResult({
-    ...base, heard: 'stop, show me the pricing instead', micLevel: 0.6,
-  });
+check('a short interruption over Atlas is caught', () => {
+  const v = classifyResult({ ...base, heard: 'wait, change the direction' });
   assert.equal(v.echo, false);
   assert.equal(v.reason, 'barge-in');
 });
 
-check('a loud interruption survives even if it shares a word with Atlas', () => {
-  const v = classifyResult({
-    ...base, heard: 'no, change the campaign completely', micLevel: 0.7,
-  });
+check('a single novel content word is enough to interrupt', () => {
+  // "stop" is not in Atlas's sentence and is not a stopword.
+  const v = classifyResult({ ...base, heard: 'stop' });
   assert.equal(v.echo, false);
 });
 
-check('a quiet unrelated result while speaking is treated as bleed', () => {
-  // Not Atlas's words, but far too quiet to be a person in the room.
-  const v = classifyResult({ ...base, heard: 'mumble somewhere far away' });
+check('interruption survives whatever the mic energy is (no energy gate)', () => {
+  // Energy is no longer part of the decision; novel content alone decides.
+  const v = classifyResult({ ...base, heard: 'actually lets do something else' });
+  assert.equal(v.echo, false);
+});
+
+// ---- pure echo must still be rejected ---------------------------------------
+check('a verbatim echo of Atlas is rejected', () => {
+  const v = classifyResult({ ...base, heard: 'the launch campaign centers on a narrative of transformation' });
   assert.equal(v.echo, true);
-  assert.equal(v.reason, 'below-echo-floor');
+  assert.equal(v.reason, 'self-echo');
 });
 
-check('the barge-in bar rises with the observed echo floor', () => {
-  const quietRoom = bargeInFloor(0.02);
-  const loudRoom = bargeInFloor(0.30);
-  assert.equal(loudRoom > quietRoom, true);
-  assert.equal(quietRoom >= 0.14, true, 'never drops below the absolute floor');
+check('echo is rejected despite ASR casing and punctuation', () => {
+  const v = classifyResult({ ...base, heard: 'MERCER OUTLINED a Multi Channel approach, across social and email!' });
+  assert.equal(v.echo, true);
 });
 
-// ---- when Atlas is silent ---------------------------------------------------
-check('nothing is rejected once Atlas is silent and the guard has passed', () => {
-  const v = classifyResult({
-    ...base, heard: 'the launch campaign centers on a narrative',
-    speaking: false, guardUntil: 0, micLevel: 0.02,
-  });
+check('echo whose only non-Atlas tokens are stopwords is still rejected', () => {
+  // ASR added filler function words but no real content of the user's own.
+  const v = classifyResult({ ...base, heard: 'the the launch campaign and a narrative' });
+  assert.equal(v.echo, true);
+});
+
+// ---- guard window after Atlas stops -----------------------------------------
+check('trailing reverb right after Atlas stops is rejected', () => {
+  const v = classifyResult({ ...base, heard: 'across social and email', speaking: false, guardUntil: 1500, now: 1100 });
+  assert.equal(v.echo, true);
+});
+
+check('a real follow-up during the guard window gets through', () => {
+  const v = classifyResult({ ...base, heard: 'can we talk about hiring instead', speaking: false, guardUntil: 1500, now: 1100 });
+  assert.equal(v.echo, false);
+});
+
+check('once Atlas is silent and the guard has passed, nothing is rejected', () => {
+  const v = classifyResult({ ...base, heard: 'the launch campaign', speaking: false, guardUntil: 0 });
   assert.equal(v.echo, false);
   assert.equal(v.reason, 'atlas-silent');
 });
 
-check('trailing reverb right after Atlas stops IS rejected', () => {
-  const v = classifyResult({
-    ...base, heard: 'across social and email', speaking: false,
-    guardUntil: 1500, now: 1100,
-  });
-  assert.equal(v.echo, true);
+// ---- novelty maths ----------------------------------------------------------
+check('novelty isolates the user\'s own words from the echo', () => {
+  const { novelContent } = novelty('stop change the pricing across social', ATLAS_IS_SAYING);
+  // "stop", "change", "pricing" are the user's; "across"/"social" are Atlas's, "the" a stopword.
+  assert.deepEqual(novelContent.sort(), ['change', 'pricing', 'stop']);
 });
 
-check('a real follow-up during the guard window still gets through', () => {
-  // Quiet, but nothing like Atlas's words — the energy gate is deliberately not
-  // applied once speaking has stopped, so this must not be swallowed.
-  const v = classifyResult({
-    ...base, heard: 'actually can we talk about hiring', speaking: false,
-    guardUntil: 1500, now: 1100, micLevel: 0.03,
-  });
-  assert.equal(v.echo, false);
+check('a pure echo has zero novel content', () => {
+  assert.equal(novelty('across social and email', ATLAS_IS_SAYING).novelContent.length, 0);
 });
 
-// ---- overlap maths ----------------------------------------------------------
-check('overlap is 1 for a verbatim echo and 0 for unrelated speech', () => {
+check('empty input is never a barge-in while speaking', () => {
+  const v = classifyResult({ ...base, heard: '' });
+  assert.equal(v.echo, true, 'silence while speaking is bleed, not a person');
+});
+
+check('overlap is still computed for telemetry', () => {
   assert.equal(echoOverlap('social and email', ATLAS_IS_SAYING), 1);
   assert.equal(echoOverlap('zebra giraffe helicopter', ATLAS_IS_SAYING), 0);
-});
-
-check('empty or absent input never counts as an echo', () => {
-  assert.equal(echoOverlap('', ATLAS_IS_SAYING), 0);
-  assert.equal(echoOverlap('anything', ''), 0);
-  assert.equal(classifyResult({ ...base, heard: '', pendingSpeech: '' }).echo, true,
-    'silence while speaking is bleed, not a user');
-});
-
-
-// ---- barge-in must survive a missing meter -----------------------------------
-check('interruption is NEVER rejected when the meter is not running', () => {
-  // getUserMedia denied / still resolving: micLevel sits at 0 forever. An
-  // unguarded energy gate would classify every interruption as bleed and make
-  // barge-in impossible — refusing to listen is worse than stopping too eagerly.
-  const v = classifyResult({ ...base, heard: 'stop, do something else',
-                             micLevel: 0, meterLive: false });
-  assert.equal(v.echo, false, 'must not reject when energy is unmeasurable');
-});
-
-check('echo is still caught by text when the meter is not running', () => {
-  const v = classifyResult({ ...base, meterLive: false,
-                             heard: 'the launch campaign centers on a narrative' });
-  assert.equal(v.echo, true);
-  assert.equal(v.reason, 'text-overlap');
-});
-
-check('the energy gate still applies when the meter IS live', () => {
-  const v = classifyResult({ ...base, heard: 'mumble far away',
-                             micLevel: 0.02, meterLive: true });
-  assert.equal(v.echo, true);
-  assert.equal(v.reason, 'below-echo-floor');
 });
 
 console.log(`\n${passed} echo checks passed.`);

@@ -46,6 +46,9 @@ class AtlasLogic extends DCLogic {
   componentDidMount() {
     if (this._mounted) return;            // StrictMode-safe: never double-init listeners/RAF
     this._mounted = true;
+    // Dev-only handle for debugging and automated verification (the voice/barge-in
+    // path can only be exercised on a live instance). Never present in a build.
+    try { if (import.meta.env && import.meta.env.DEV) window.__atlas = this; } catch (_) {}
     // Respect reduced-motion: the particle field is brand identity and stays, but the panel
     // slide-in and the disagreement jitter soften for users who ask for less motion.
     try { this._reducedMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (_) { this._reducedMotion = false; }
@@ -434,14 +437,13 @@ class AtlasLogic extends DCLogic {
   // A result is rejected only when it looks like Atlas's own words. Genuine barge-in
   // is preserved: loud, non-matching speech always interrupts.
   _isSelfEcho(heard) {
+    // Decision turns on whether the user contributed words Atlas isn't saying —
+    // not on energy, which was unreliable (the meter is a different stream, and a
+    // loud speaker raised the floor so real speech got rejected). Barge-in wins.
     return classifyResult({
       heard,
       pendingSpeech: this._pendingSpeech,
       speaking: this._speaking,
-      micLevel: this.micLevel,
-      // Only trust the energy gate when the analyser is genuinely running.
-      meterLive: !!this._micAnalyser && this.voiceActive,
-      echoFloor: this._echoFloor,
       guardUntil: this._speechGuardUntil,
       now: performance.now(),
     });

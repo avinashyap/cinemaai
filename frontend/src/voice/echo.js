@@ -10,42 +10,57 @@
 // processLocally and phrases. There is no audio-constraint surface, and no way to
 // attach a MediaStream to it.
 //
-// Since AEC cannot be applied to STT from the page, rejection happens on the results,
-// using two independent signals:
+// THE KEY INSIGHT, learned the hard way: when the user talks over Atlas, the
+// microphone captures BOTH — the user's voice and Atlas's TTS bleeding back in.
+// The transcript is a mix, and Atlas's longer sentence usually dominates it. An
+// earlier version rejected any result that mostly overlapped Atlas's words, which
+// meant a genuine interruption ("no, stop, do the other thing" heard as
+// "no stop do the other thing positioning angle channel plan") looked like echo
+// and Atlas never stopped.
 //
-//   TEXT    does the transcript overlap what Atlas is CURRENTLY saying? Compared
-//           against the full pending utterance, not the rendered caption (which is
-//           updated per word by onboundary and therefore races the audio), using token
-//           overlap rather than indexOf (ASR differs in casing, punctuation and word
-//           errors), with NO length cap — the previous `heard.length < 12` test let
-//           whole echoed sentences through untouched.
+// So the question is NOT "how much of this is Atlas's words" — during a real
+// barge-in, a lot of it is. The question is "did the user contribute words Atlas
+// is NOT saying?" Any novel content means a person is in the room, however much
+// echo is mixed in. Pure echo — Atlas alone, nothing new — is the only thing
+// rejected.
 //
-//   ENERGY  is the microphone actually loud enough for a person in the room? The meter
-//           stream IS echo-cancelled, so loudspeaker bleed sits near the noise floor
-//           while a real speaker is well above it.
+// Priority (the product rule): barge-in must win. Stopping Atlas occasionally
+// when he didn't need to is recoverable in a breath; failing to stop when the
+// user speaks is not. So this biases hard toward letting speech through, and the
+// ONLY rejection is a transcript that is essentially Atlas's own words with no
+// novel content of the user's own.
 //
-// Pure and dependency-free so it can be unit tested directly; AtlasOS supplies the
-// state and owns none of this logic.
+// Pure and dependency-free so it can be unit tested directly; AtlasOS supplies
+// the state and owns none of this logic.
 
-/** Overlap ratio at or above which a transcript is treated as Atlas's own words. */
-export const ECHO_OVERLAP_THRESHOLD = 0.5;
-
-/** Absolute floor for accepting an interruption, whatever the room is doing. */
-export const MIN_BARGE_IN_LEVEL = 0.14;
-
-/** How far above the observed echo floor a real speaker must sit. */
-export const BARGE_IN_MARGIN = 1.8;
-
-/** How long after Atlas stops speaking that trailing reverb is still rejected (ms). */
-export const ECHO_GUARD_MS = 700;
+/** Words too common to count as the user "contributing content" of their own. */
+const STOPWORDS = new Set(
+  ('a an and are as at be been but by can could did do does for from had has ' +
+   'have he her him his i if in into is it its me my of on or our so than that ' +
+   'the their them then there these they this to us was we were what when where ' +
+   'which who will with would you your').split(' '));
 
 export function tokens(text) {
   return String(text || '').toLowerCase().match(/[a-z0-9']+/g) || [];
 }
 
 /**
- * Fraction of the heard tokens that appear in what Atlas is currently saying.
- * 1 means every word came from Atlas's own sentence; 0 means none did.
+ * The user's OWN words: heard tokens that do not appear in what Atlas is saying.
+ * This is the barge-in signal — a person introducing content Atlas isn't voicing.
+ * @returns {{novel: string[], novelContent: string[], novelRatio: number}}
+ */
+export function novelty(heard, pendingSpeech) {
+  const heardTokens = tokens(heard);
+  if (!heardTokens.length) return { novel: [], novelContent: [], novelRatio: 0 };
+  const pending = new Set(tokens(pendingSpeech));
+  const novel = heardTokens.filter((t) => !pending.has(t));
+  const novelContent = novel.filter((t) => t.length > 1 && !STOPWORDS.has(t));
+  return { novel, novelContent, novelRatio: novel.length / heardTokens.length };
+}
+
+/**
+ * Fraction of heard tokens that came from Atlas's own sentence. Retained for
+ * diagnostics/telemetry; the decision below turns on novelty, not this.
  */
 export function echoOverlap(heard, pendingSpeech) {
   const heardTokens = tokens(heard);
@@ -58,57 +73,38 @@ export function echoOverlap(heard, pendingSpeech) {
 }
 
 /**
- * Minimum mic energy to accept an interruption while Atlas speaks.
- * Tracks the observed echo floor, so a loud room or high output volume raises the bar
- * automatically instead of being hard-coded to one environment.
- */
-export function bargeInFloor(echoFloor) {
-  return Math.max(MIN_BARGE_IN_LEVEL, (echoFloor || 0) * BARGE_IN_MARGIN);
-}
-
-/**
  * @param {object} s
  * @param {string} s.heard          transcript from the recognizer
  * @param {string} s.pendingSpeech  everything Atlas is saying this turn
  * @param {boolean} s.speaking      is TTS currently producing audio
- * @param {number} s.micLevel       0..1 RMS from the echo-cancelled meter stream
- * @param {boolean} s.meterLive     is the meter actually reporting? When false the
- *                                  energy gate is skipped entirely and text overlap
- *                                  alone decides, so barge-in still works without a
- *                                  working analyser.
- * @param {number} s.echoFloor      observed bleed level while speaking
- * @param {number} s.guardUntil     timestamp until which trailing reverb is rejected
+ * @param {number} s.guardUntil     timestamp until which trailing reverb is watched
  * @param {number} s.now            performance.now()
- * @returns {{echo: boolean, reason: string, overlap: number}}
+ * @returns {{echo: boolean, reason: string, overlap: number, novelContent: number}}
  */
-export function classifyResult({ heard, pendingSpeech, speaking, micLevel,
-                                 echoFloor, guardUntil, now,
-                                 meterLive = false }) {
+export function classifyResult({ heard, pendingSpeech, speaking, guardUntil, now }) {
   const overlap = echoOverlap(heard, pendingSpeech);
+  const { novelContent } = novelty(heard, pendingSpeech);
   const inGuardWindow = guardUntil != null && now < guardUntil;
+  const detail = { overlap, novelContent: novelContent.length };
 
   // Nothing is playing and nothing just finished — it can only be the user.
   if (!speaking && !inGuardWindow) {
-    return { echo: false, reason: 'atlas-silent', overlap };
+    return { echo: false, reason: 'atlas-silent', ...detail };
   }
 
-  // Half the words coming back out of Atlas's own sentence is not a coincidence.
-  if (overlap >= ECHO_OVERLAP_THRESHOLD) {
-    return { echo: true, reason: 'text-overlap', overlap };
+  // The user said words of their own that Atlas is not voicing → a real person
+  // is interrupting, even if the transcript also contains echoed words. Barge-in
+  // wins. One clear novel content word is enough; ambient noise rarely
+  // transcribes to a clean content word, and stopping too eagerly is the safe
+  // failure.
+  if (novelContent.length >= 1) {
+    return { echo: false, reason: 'barge-in', ...detail };
   }
 
-  // Energy gate, only while audio is actually playing AND only when the meter is
-  // genuinely reporting. If getUserMedia was denied, is still resolving, or the
-  // analyser never started, micLevel sits at 0 forever — and an unguarded
-  // comparison would then classify EVERY interruption as bleed and make barge-in
-  // impossible. Interrupting must always win when we cannot measure the room:
-  // wrongly stopping Atlas is recoverable, refusing to listen is not.
-  if (speaking && meterLive && micLevel < bargeInFloor(echoFloor)) {
-    return { echo: true, reason: 'below-echo-floor', overlap };
-  }
-
-  // Loud and unlike anything Atlas is saying: a genuine interruption.
-  return { echo: false, reason: 'barge-in', overlap };
+  // No novel content — the transcript is (essentially) Atlas's own words coming
+  // back through the mic, or trailing reverb just after he stopped. Reject it,
+  // so Atlas does not interrupt himself.
+  return { echo: true, reason: 'self-echo', ...detail };
 }
 
-export default { tokens, echoOverlap, bargeInFloor, classifyResult };
+export default { tokens, novelty, echoOverlap, classifyResult };
