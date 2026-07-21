@@ -1,0 +1,15 @@
+/* Fonts are loaded via <link rel="preconnect"> + <link rel="stylesheet"> in index.html
+   (a render-blocking @import here would serialize behind this file's own download). */
+
+html, body, #root { margin: 0; padding: 0; background: #050403; overflow: hidden; height: 100%; }
+* { box-sizing: border-box; }
+a { color: #c98a4b; }
+a:hover { color: #d89666; }
+
+@keyframes cai-breathe { 0%,100% { opacity:.35; transform: scaleX(.72);} 50%{opacity:.9; transform: scaleX(1);} }
+@keyframes cai-fade-in { from { opacity:0; transform: translateX(16px);} to { opacity:1; transform: translateX(0);} }
+.cai-panel-in { animation: cai-fade-in .5s cubic-bezier(.2,.7,.2,1) both; }
+.cai-panel-scroll { scrollbar-width: thin; scrollbar-color: rgba(184,115,51,.35) transparent; }
+.cai-panel-scroll::-webkit-scrollbar { width: 4px; }
+.cai-panel-scroll::-webkit-scrollbar-thumb { background: rgba(184,115,51,.3); border-radius: 4px; }
+.cai-panel-scroll::-webkit-scrollbar-track { background: transparent; }

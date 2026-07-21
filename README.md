@@ -1,101 +1,107 @@
-# CinemaAI OS
+# CinemaAI
 
-Production-grade AI reasoning pipeline for cinematic advertising concepts.
+An AI operating system for creative intelligence. Atlas coordinates a living
+organization of specialist agents — Mercer, Ines, Vale, Koto, Orion and Nova —
+across strategy, creative, production, marketing, sales and client success.
 
-**Current pipeline:**
-`Client Brief → Adaptive Research → Marketing Strategy → Executive Creative Director ⇄ Creative Critique → Approved Concept`
+This repository is the unified monorepo: the React/Vite Mission Control
+interface and the Python reasoning pipeline in one project.
 
-## Design guarantees
+---
 
-- **Model-agnostic.** Five frozen provider interfaces (Reasoning, Image,
-  Embedding, Search, Storage). `providers/factory.py` is the only vendor-aware
-  module; a test asserts no vendor name appears in the orchestrator or agent
-  runtime. Swapping vendors is a config edit.
-- **No fabricated citations.** Enforced at three layers — prompt, contract
-  validator, and a guard that cross-checks every cited URL against what the
-  SearchProvider actually returned. A hallucinated source halts the run.
-- **Search disabled by default.** `search.provider: none`; the Research Agent
-  degrades to brief + documents + user sources + internal knowledge, and says so
-  in its confidence score and open questions.
-- **Fully observable.** Every run produces an execution trace (agent, timings,
-  retries, confidence, tokens, cost, model, prompt version + content hash,
-  artifact, approval status), per-agent metrics, and a cost ledger.
-- **Nothing hard-coded.** Models, temperatures, retry limits, gate thresholds,
-  budgets, provider selection and prompt versions all live in configuration.
-- **Halts preserve everything.** A failed gate writes all artifacts and the
-  trace before raising — a halt is a human decision point, not data loss.
-- **Adaptive research.** The Research Agent plans its own searches, judges source
-  credibility, and decides when the evidence is sufficient. No fixed templates.
-- **The critic has teeth.** Nine-dimension scorecard plus a quality bar enforced
-  *independently of the critic's own verdict* — a critique that says "pass" while
-  scoring 3/10 on originality is overruled.
-- **Standards are versioned knowledge, not code.** Creative and Production
-  standards are ingested verbatim; updating them means dropping in a new version.
+## Repository layout
 
-## Quick start
+| Path        | Contents |
+|-------------|----------|
+| `frontend/` | React 18 + Vite Mission Control UI. Presentation only. |
+| `backend/`  | Python 3.11 reasoning pipeline — agents, contracts, providers, orchestration. The source of truth for everything AI-related. |
+| `shared/`   | Contracts and constants shared across the language boundary. |
+| `memory/`   | Persistent memory store (runtime data, not tracked). |
+| `knowledge/`| Knowledge-engine corpus and indexes. |
+| `uploads/`  | User-uploaded source material (runtime data, not tracked). |
+| `outputs/`  | Generated deliverables (runtime data, not tracked). |
+| `scripts/`  | Developer and operational scripts. |
+| `docs/`     | Architecture, API, agent and memory documentation. |
+| `docker/`   | Container definitions. |
 
-```bash
-pip install -e ".[dev]"
-pytest                                          # 79 tests, fully offline, no cost
+---
 
-python -m cinemaai.cli run --brief examples/brief_orbit.yaml
-python -m cinemaai.cli prompts                  # prompt versions in use
-python -m cinemaai.cli knowledge                # standards versions in use
-python -m cinemaai.cli cache                    # search cache stats
-```
+## Requirements
 
-## Live validation
+- **Node.js 18+** (the frontend build and the current Node API server)
+- **Python 3.11+** (the reasoning pipeline)
 
-Run the full pipeline against real briefs with your own API key. See
-**`docs/Live_Validation.md`** for the complete guide.
+---
+
+## Setup
 
 ```bash
-export ANTHROPIC_API_KEY="..."          # never commit; never paste into a chat
+# 1. Environment
+cp .env.example .env        # then fill in the keys you have
 
-python -m cinemaai.cli validate \
-    --briefs examples/live \
-    --set providers.reasoning=anthropic \
-    --set search.provider=tavily        # optional but recommended
+# 2. Frontend
+cd frontend && npm install && cd ..
+
+# 3. Backend
+pip install -e ./backend
 ```
 
-Produces `validation/<ts>/validation_report.{md,json}` plus every artifact,
-trace, metric and cost for all five briefs. Expect roughly £2–6 for the set.
+No API keys are required to start the app. Without them Atlas falls back to its
+built-in templated responses and the interface behaves normally.
 
-Live providers:
+---
+
+## Running
+
+Two processes, in separate terminals:
 
 ```bash
-export ANTHROPIC_API_KEY=...   # or OPENAI_API_KEY
-export TAVILY_API_KEY=...      # optional; search stays off unless enabled
+# API server — holds every vendor key; the browser never sees one
+cd frontend && npm run server
 
-python -m cinemaai.cli run --brief examples/brief_orbit.yaml \
-    --set providers.reasoning=anthropic \
-    --set search.provider=tavily
+# UI — proxies /api to the server above
+cd frontend && npm run dev
 ```
 
-## Run output
+The UI is served at <http://localhost:5173> and proxies `/api` to
+<http://localhost:8787>.
 
-```
-runs/<slug>-<ts>/
-  artifacts/      00_client_brief · 01_research_dossier · 02_marketing_strategy
-                  03_creative_concept · 04_creative_critique · 05_approved_concept
-                  (plus every rejected attempt, _a0/_a1)
-  observability/  execution_trace.json · execution_trace.md
-                  agent_metrics.json  · cost_ledger.json
+The Python pipeline also runs standalone:
+
+```bash
+cinemaai --help
 ```
 
-## Documentation
+---
 
-`docs/` — Architecture · Agent_Specifications · API · Knowledge_Architecture ·
-Workflow · Configuration · Decisions · Changelog
+## Architecture
 
-## Milestones
+```
+User → React UI → API layer → Atlas → Agents → Memory → Knowledge → LLMs → Response
+```
 
-- [x] **M1** — contracts, config, cost ledger, orchestrator, offline end-to-end
-- [x] **M2** — provider abstraction, Research Agent + SearchProvider, reasoning
-      pipeline through Approved Concept, traces, metrics, prompt versioning
-- [x] **M3.0** — validation harness, adaptive research, critique scorecard,
-      cache TTL, knowledge system
-- [ ] **M3.1** — prompt tuning against live validation results
-- [ ] **M3.2** — Story Architect + story validation
-- [ ] **M4** — Image Director, image generation, Visual QA
-- [ ] **M5** — final storyboard assembly and hardening
+The frontend owns presentation: layout, animation, Mission Control, agent
+visualization, voice capture, streaming display, uploads and the output viewer.
+It holds no business logic.
+
+The backend owns everything else: orchestration, agent execution, research,
+memory, knowledge retrieval, tool execution, media generation, prompt and
+session management, streaming, logging and analytics.
+
+See [`docs/`](docs/) for the full architecture documentation.
+
+---
+
+## Migration status
+
+This repo is mid-migration from two separate projects into one. Progress:
+
+- [x] **Phase 0** — monorepo structure, git history preserved, cruft removed
+- [ ] **Phase 1** — FastAPI backend replaces the Node API server
+- [ ] **Phase 2** — persistent memory with embeddings and semantic search
+- [ ] **Phase 3** — Atlas orchestration moves to Python behind a feature flag
+- [ ] **Phase 4** — agents, knowledge engine, Docker, documentation
+- [ ] **Cleanup** — remove `engine.js` and legacy code once parity is verified
+
+Until Phase 3 completes, `frontend/src/engine.js` remains the active
+orchestrator and is retained deliberately as a zero-regression fallback.

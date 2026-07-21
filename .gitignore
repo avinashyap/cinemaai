@@ -1,8 +1,40 @@
+# ---- Python (backend) ----
 __pycache__/
 *.pyc
 .pytest_cache/
-runs/
-config/local.yaml
-.env
 *.egg-info/
 dist/
+.venv/
+venv/
+backend/runs/
+backend/config/local.yaml
+
+# ---- Node (frontend) ----
+node_modules/
+frontend/dist/
+frontend/dist-ssr/
+*.local
+
+# ---- Environment ----
+.env
+.env.local
+!.env.example
+
+# ---- Runtime data (structure tracked via .gitkeep, contents are not) ----
+memory/*
+!memory/.gitkeep
+uploads/*
+!uploads/.gitkeep
+outputs/*
+!outputs/.gitkeep
+
+# ---- Editor / OS ----
+.DS_Store
+.vscode/*
+!.vscode/extensions.json
+
+# ---- Migration source archives (not part of the application) ----
+*.zip
+
+# Node memory store scratch dir (relocated to memory/ in Phase 2)
+frontend/CinemaAI/
