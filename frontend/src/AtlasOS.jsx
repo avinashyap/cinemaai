@@ -78,7 +78,7 @@ class AtlasLogic extends DCLogic {
     this.engine = createAtlasEngine();
     this.conv = { speed: 0.13, alpha: 0.55, coreScale: 0.82, ringVis: 0.34 };
     this.engagedT = []; this.primaryT = null;
-    this.panelVis = 0; this.reasonI = 0; this.reasonAccum = 0;
+    this.panelVis = 0; this.reasonI = 0; this.reasonAccum = 0; this._panelWanted = false;
     this._engagedAny = false;
     this.agents.forEach((a, i) => { a.act = 0; a.actVel = 0; a.jitter = 0; a.ack = 0; a.confNow = null; a.seed = i * 1.7; a._reached = true; a.selReadyAt = 0; a.confStartAt = 0; a.hoverAmt = 0; a._helpUntil = 0; a.state = 'idle'; });
     this.reaches = []; this.calmPulses = []; this.tension = null; this.nextTension = 0; this.bloom = null; this.bloomK = null;
@@ -92,7 +92,37 @@ class AtlasLogic extends DCLogic {
     this._unsubEngine = this.engine.on((evt) => this.handleEngineEvent(evt));
     this.recorder = createSessionRecorder(this.engine);   // records everything; no playback UI yet
     this.timelineStages = this.engine.getTimeline().map(s => ({ ...s, owner: s.ownerIdx != null ? SPECIALISTS[s.ownerIdx].name : 'Atlas' }));
-    this._unsubOrch = subscribeOrchestrationEvents((evt) => log.info('orch.received', evt));
+    // Real backend orchestration events feed the contextual panel's reasoning
+    // stream. Conversation and Knowledge modes publish nothing, so the panel
+    // never opens for them — the Mission Control rule enforces itself at the
+    // source rather than through a visibility flag here.
+    this._unsubOrch = subscribeOrchestrationEvents((evt) => {
+      log.info('orch.received', evt);
+      if (!evt || !evt.type || !String(evt.type).startsWith('atlas_')) return;
+      const line = evt.payload && evt.payload.line;
+      if (!line) return;
+      if (evt.type === 'atlas_received') {
+        if (this.refs.pStream) this.refs.pStream.innerHTML = '';
+        if (this.refs.pLead) this.refs.pLead.textContent = '';
+      }
+      // The lead line comes from the backend's ACTUAL selection rather than the
+      // local phase machine, so it cannot disagree with the specialists that
+      // really ran. Phrased with Atlas as the subject: the user is always
+      // collaborating with Atlas, never switching to another AI.
+      if (evt.type === 'atlas_specialists_selected' && this.refs.pLead) {
+        const p = evt.payload || {};
+        const others = (p.specialists || []).filter((n) => n !== p.lead);
+        this.refs.pLead.textContent = p.lead
+          ? (others.length
+              ? `Delegating to ${p.lead}, with ${others.join(' and ')}.`
+              : `Delegating to ${p.lead}.`)
+          : 'Handling this myself.';
+      }
+      this.pushReasoning(line);
+      // Work is finished: the panel retires and the interface returns to
+      // conversation with Atlas.
+      if (evt.type === 'atlas_complete') this.hideContextPanel();
+    });
     this.voiceActive = false; this.liveTranscript = ''; this.micLevel = 0; this.sleepT = 0; this.ember = 0; this._speaking = false;
     // Self-echo rejection state (see _isSelfEcho). _pendingSpeech is everything Atlas is
     // currently saying this turn — the comparison target for echo detection. _echoFloor is
@@ -741,18 +771,65 @@ class AtlasLogic extends DCLogic {
     });
   }
 
+  // The panel now says who Atlas handed the work to, phrased so Atlas remains
+  // the subject. Confidence lives on the agent's own card (it already had a
+  // bar); objective and output are gone — Atlas says both aloud, better.
   fillPanel(idx, brief) {
     if (idx == null || !brief) return;
     const r = this.refs, a = this.agents[idx];
-    if (r.pName) r.pName.textContent = a.name;
-    if (r.pRole) r.pRole.textContent = brief.role || a.role;
-    if (r.pObj) r.pObj.textContent = brief.objective;
-    if (r.pOut) r.pOut.textContent = brief.output;
-    if (r.pConfNum) r.pConfNum.textContent = (a.confNow != null ? Math.round(a.confNow) : brief.conf) + '%';
-    if (r.pConfBar) r.pConfBar.style.width = (a.confNow != null ? Math.round(a.confNow) : brief.conf) + '%';
-    this.reasonI = 0; this.reasonAccum = 0;
-    this._reasonSrc = brief.reasoning;
-    if (r.pReason) { r.pReason.style.opacity = 1; r.pReason.textContent = brief.reasoning[0]; }
+    if (r.pLead) r.pLead.textContent = `Delegating to ${a.name} — ${(brief.role || a.role)}.`;
+  }
+
+  // ---- Live reasoning stream -------------------------------------------
+  // One region, fed by real backend orchestration events. Replaces the floating
+  // Mission Control panel AND the templated "Live Reasoning" that repeated the
+  // same three sentences every turn.
+  pushReasoning(line) {
+    const host = this.refs.pStream;
+    if (!host || !line) return;
+    const row = document.createElement('div');
+    row.className = 'cai-mc-line';
+    row.style.cssText = 'display:flex;align-items:flex-start;gap:8px';
+    const tick = document.createElement('span');
+    tick.textContent = '✓';
+    tick.style.cssText = "font-family:'IBM Plex Mono',monospace;font-size:9px;line-height:1.55;color:#c98a4b;flex-shrink:0";
+    const text = document.createElement('span');
+    text.textContent = line;
+    text.style.cssText = 'font-size:13.5px;font-weight:300;line-height:1.55;color:#e6e1d8;letter-spacing:.1px;transition:color .5s ease';
+    row.appendChild(tick); row.appendChild(text);
+    // Earlier steps recede so the eye lands on what just happened.
+    Array.from(host.children).forEach((el) => {
+      const t = el.lastChild; if (t) t.style.color = '#8f897f';
+    });
+    host.appendChild(row);
+    while (host.children.length > 7) host.removeChild(host.firstChild);
+    this.showContextPanel();
+  }
+
+  // ---- Contextual visibility -------------------------------------------
+  // Conversation and Knowledge never call this, so the panel simply never
+  // appears for them. Reasoning and Execution open it; completion closes it and
+  // the interface returns to conversation.
+  // These set intent only. The animation loop owns the panel's DOM, so there is
+  // exactly one writer and the eased transition is never fought by an imperative
+  // style assignment.
+  showContextPanel() {
+    if (this._panelHideT) { clearTimeout(this._panelHideT); this._panelHideT = null; }
+    this._panelWanted = true;
+    const p = this.refs.panelRef;
+    if (p) p.classList.add('cai-context-open');
+  }
+
+  hideContextPanel(delay = 1600) {
+    if (this._panelHideT) clearTimeout(this._panelHideT);
+    // A short hold so the last line stays readable, then it retires. This delays
+    // nothing except the panel's own exit — never Atlas, never audio.
+    this._panelHideT = setTimeout(() => {
+      this._panelWanted = false;
+      const p = this.refs.panelRef;
+      if (p) p.classList.remove('cai-context-open');
+      setTimeout(() => { if (this.refs.pStream) this.refs.pStream.innerHTML = ''; }, 800);
+    }, delay);
   }
 
   streamWords(text, frac) {
@@ -872,36 +949,29 @@ class AtlasLogic extends DCLogic {
     if (this.bloom) { this.bloomK = (this.clock - this.bloom.t0) / this.bloom.dur; if (this.bloomK >= 1) { this.bloom = null; this.bloomK = null; } }
     else this.bloomK = null;
     this._engagedAny = this.agents.some(a => a.act > 0.06);
-    const pv = this.primaryT != null ? 1 : 0;
+    // Contextual visibility. The panel is no longer tied to "is a specialist
+    // selected" — Atlas selects specialists for reasoning AND execution, but a
+    // question answered directly must leave the interface alone. _panelWanted is
+    // set by real orchestration events (which Conversation and Knowledge modes
+    // never publish) and cleared on completion, so the panel appears only while
+    // work is genuinely progressing and then retires on its own.
+    const pv = this._panelWanted ? 1 : 0;
     this.panelVis += (pv - this.panelVis) * (1 - Math.exp(-2.2 * dt));
     // ---- conversation DOM ----
     this.updateVoiceDOM(dispName, elapsed, dur);
-    if (this.panelVis > 0.4 && this.primaryT != null) {
-      this.reasonAccum += dt;
-      if (this.reasonAccum > 3.4) {
-        this.reasonAccum = 0;
-        const rr = this.refs.pReason;
-        const src = this._reasonSrc || [''];
-        this.reasonI = (this.reasonI + 1) % src.length;
-        if (rr) { rr.style.opacity = 0; setTimeout(() => { rr.textContent = src[this.reasonI]; rr.style.opacity = 1; }, 220); }
-      }
-    }
-    const panel = this.refs.panelRef;
-    if (panel) {
-      panel.style.opacity = this.panelVis;
-      panel.style.transform = `translateX(${this._reducedMotion ? 0 : (1 - this.panelVis) * 22}px)`;
-    }
-    // live confidence — the bar climbs and steadies as the field validates
-    if (this.primaryT != null && this.panelVis > 0.3) {
-      const a = this.agents[this.primaryT];
-      if (a.confNow != null) {
-        const c = Math.round(a.confNow);
-        if (this.refs.pConfNum) this.refs.pConfNum.textContent = c + '%';
-        if (this.refs.pConfBar) this.refs.pConfBar.style.width = c + '%';
-      }
-    }
+    // The contextual panel's visibility is a CSS class (see showContextPanel),
+    // not a per-frame style write: transitions run without requestAnimationFrame,
+    // so it cannot be frozen by a throttled render loop.
+    // Confidence is rendered once, on the active agent's own card (wBar) — it
+    // used to appear there AND as a second bar in this panel.
     const sl = this.refs.stateLabelEl;
-    if (sl) sl.textContent = dispName;
+    if (sl) {
+      sl.textContent = dispName;
+      // At rest the field animation and Atlas's own voice already say where we
+      // are; a redundant word competing for attention is exactly the noise this
+      // pass removes.
+      sl.style.opacity = (this._panelWanted || this._speaking) ? 0.9 : 0;   // also set on transition below
+    }
   }
 
   updateVoiceDOM(name, elapsed, dur) {
@@ -1149,8 +1219,20 @@ class AtlasLogic extends DCLogic {
         dx += ldx / d * amp; dy += ldy / d * amp;
       }
       const on = a.act > 0.55;
-      const idleFade = this._engagedAny ? (0.14 + 0.86 * a.act) : 1;
-      let bright = (0.42 + 0.95 * a.act) * sf.alpha * idleFade;
+      // Focus by emphasis, never by relocation. The orbital geometry is fixed —
+      // moving an agent to centre stage would cost the spatial stability that
+      // makes the field feel calm. Attention is directed with light instead:
+      // inactive agents recede a little further, and the specialist Atlas has
+      // actually delegated to lifts above the rest of the engaged set.
+      const idleFade = this._engagedAny ? (0.10 + 0.90 * a.act) : 1;
+      const isLead = this.primaryT === i;
+      // Eased so the lift arrives with the agent's own activation rather than
+      // snapping the instant the plan changes.
+      const leadLift = isLead ? 1 + 0.34 * Math.min(1, a.act) : 1;
+      let bright = (0.42 + 0.95 * a.act) * sf.alpha * idleFade * leadLift;
+      // A slow breath on the lead only — subtle motion that reads as presence,
+      // not as a progress indicator.
+      if (isLead && a.act > 0.2) bright *= 1 + 0.05 * Math.sin(this.t * 1.6);
       if (this.bloomK != null && a.act > 0.2) bright *= 1 + 0.45 * Math.sin(this.bloomK * Math.PI); // celebration lift
       if (a.ack > 0.01) bright *= 1 + 0.6 * a.ack;                                                  // acknowledgment nod
       if (a.hoverAmt > 0.01) bright *= 1 + 0.4 * a.hoverAmt;                                         // hover preview
@@ -1400,7 +1482,13 @@ class AtlasLogic extends DCLogic {
       nodes.forEach(node => {
         const i = +node.getAttribute('data-idx');
         const a = this.agents[i]; if (!a || a._x == null) return;
-        const op = Math.max(engagedAny ? (0.1 + 0.85 * a.act) : 0.34, 0.4 + 0.55 * a.hoverAmt);
+        // Label prominence follows the same emphasis rule as the phenomena: the
+        // lead's name reads clearly, engaged collaborators sit below it, and at
+        // rest every label recedes so the resting interface is quiet.
+        const isLead = this.primaryT === i;
+        const base = engagedAny ? (0.08 + 0.82 * a.act) : 0.26;
+        const op = Math.max(isLead ? Math.min(1, base + 0.22) : base,
+                            0.4 + 0.55 * a.hoverAmt);
         const ang = a.angDeg * Math.PI / 180;
         let lx = a._x + Math.cos(ang) * (this.R * 0.16);
         let ly = a._y + Math.sin(ang) * (this.R * 0.16);
@@ -1454,8 +1542,11 @@ class AtlasLogic extends DCLogic {
       atlasCaption: ref('atlasCaption'), capA: ref('capA'), capB: ref('capB'),
       healthDot: ref('healthDot'), stateLabelEl: ref('stateLabelEl'),
       panelRef: ref('panelRef'),
-      pName: ref('pName'), pRole: ref('pRole'), pObj: ref('pObj'),
-      pReason: ref('pReason'), pConfNum: ref('pConfNum'), pConfBar: ref('pConfBar'), pOut: ref('pOut'),
+      // pName/pRole/pObj/pReason/pConfNum/pConfBar/pOut are gone: Contextual
+      // Intelligence, Current Objective, Live Reasoning, Confidence and Output
+      // Preview all rendered the same plan object, and Atlas said it aloud too.
+      // One lead line plus one real reasoning stream replaces all five.
+      pLead: ref('pLead'), pStream: ref('pStream'),
       voiceBar: ref('voiceBar'), voiceSpeaker: ref('voiceSpeaker'), voiceText: ref('voiceText'),
       onStageClick: () => { this.ensureVoice(); if (this.mode === 'specialist') this.exitSpecialist(); else this.interrupt(); },
     };
@@ -1484,9 +1575,13 @@ AtlasLogic.prototype.view = function(rv, setRef){
         <div style={{display:"flex",alignItems:"center",gap:"12px"}}>
           <button onClick={rv.onToggleTimeline} style={{fontFamily:"'IBM Plex Mono', monospace",fontSize:"9px",letterSpacing:"2.5px",color:"#8a5a30",textTransform:"uppercase",background:"transparent",border:"1px solid rgba(184,115,51,.32)",borderRadius:"6px",padding:"6px 10px",cursor:"pointer",pointerEvents:"auto",transition:"all .3s ease"}}>Timeline</button>
           <span ref={el=>setRef('healthDot', el)} style={{width:"7px",height:"7px",borderRadius:"50%",background:"#b87333",boxShadow:"0 0 10px 1px rgba(184,115,51,.7)"}}></span>
+          {/*"SYSTEM NOMINAL" was a constant — it never changed, so it carried no
+             information and only competed for attention. The state word stays
+             (the health dot beside it is genuinely driven by connection state)
+             but fades out at rest: the field animation and Atlas's own voice
+             already say what phase we are in.*/}
           <div style={{display:"flex",flexDirection:"column",alignItems:"flex-end",gap:"2px"}}>
-            <span ref={el=>setRef('stateLabelEl', el)} style={{fontFamily:"'IBM Plex Mono', monospace",fontSize:"11px",letterSpacing:"1px",color:"#cdc7bd"}}>Waiting</span>
-            <span style={{fontFamily:"'IBM Plex Mono', monospace",fontSize:"9px",letterSpacing:"2px",color:"#6b6660"}}>SYSTEM NOMINAL</span>
+            <span ref={el=>setRef('stateLabelEl', el)} style={{fontFamily:"'IBM Plex Mono', monospace",fontSize:"11px",letterSpacing:"1px",color:"#cdc7bd",opacity:"0",transition:"opacity .6s ease"}}>Waiting</span>
           </div>
         </div>
       </div>
@@ -1522,40 +1617,24 @@ AtlasLogic.prototype.view = function(rv, setRef){
 
       {/*RIGHT CONTEXTUAL PANEL (driven by the conversation controller)*/}
       <div ref={el=>setRef('panelRef', el)} className="cai-panel-scroll" style={{position:"absolute",top:"128px",right:"56px",maxHeight:"calc(100vh - 216px)",width:"372px",zIndex:"6",display:"flex",flexDirection:"column",gap:"22px",padding:"30px 32px",overflowY:"auto",background:"linear-gradient(180deg, rgba(28,26,23,.72), rgba(14,12,9,.72))",border:"1px solid rgba(184,115,51,.16)",borderRadius:"16px",backdropFilter:"blur(18px)",boxShadow:"0 24px 70px -20px rgba(0,0,0,.7)",opacity:"0",transform:"translateX(22px)",transition:"opacity .7s cubic-bezier(.2,.7,.2,1), transform .7s cubic-bezier(.2,.7,.2,1)",pointerEvents:"none"}}>
+        {/*Header. Atlas stays the subject of the sentence — "Atlas · delegating
+           to Mercer", never "Mercer" alone — so a specialist working never reads
+           as switching to a different AI. Atlas delegates, specialists execute,
+           Atlas returns.*/}
         <div>
-          <div style={{fontFamily:"'IBM Plex Mono', monospace",fontSize:"9px",letterSpacing:"4px",color:"#8a5a30",textTransform:"uppercase",marginBottom:"12px"}}>Contextual Intelligence</div>
-          <div ref={el=>setRef('pName', el)} style={{fontSize:"26px",fontWeight:"600",letterSpacing:"-.4px",color:"#f4f1eb",lineHeight:"1.1"}}>Koto</div>
-          <div ref={el=>setRef('pRole', el)} style={{fontSize:"13px",color:"#9a948a",marginTop:"6px",letterSpacing:".2px"}}>Editing</div>
+          <div style={{fontFamily:"'IBM Plex Mono', monospace",fontSize:"9px",letterSpacing:"4px",color:"#8a5a30",textTransform:"uppercase",marginBottom:"12px"}}>Atlas</div>
+          <div ref={el=>setRef('pLead', el)} style={{fontSize:"15px",fontWeight:"400",letterSpacing:"-.1px",color:"#d8d2c8",lineHeight:"1.35"}}></div>
         </div>
-    
+
         <div style={{height:"1px",background:"linear-gradient(90deg, rgba(184,115,51,.3), transparent)"}}></div>
-    
-        <div>
-          <div style={{fontFamily:"'IBM Plex Mono', monospace",fontSize:"9px",letterSpacing:"3px",color:"#6b6660",textTransform:"uppercase",marginBottom:"10px"}}>Current Objective</div>
-          <div ref={el=>setRef('pObj', el)} style={{fontSize:"15px",fontWeight:"400",lineHeight:"1.45",color:"#d8d2c8",letterSpacing:".1px"}}></div>
-        </div>
-    
-        <div>
-          <div style={{fontFamily:"'IBM Plex Mono', monospace",fontSize:"9px",letterSpacing:"3px",color:"#6b6660",textTransform:"uppercase",marginBottom:"10px"}}>Live Reasoning</div>
-          <div ref={el=>setRef('pReason', el)} style={{fontSize:"13.5px",fontWeight:"300",lineHeight:"1.55",color:"#b4aea4",letterSpacing:".1px",transition:"opacity .45s ease"}}></div>
-        </div>
-    
-        <div>
-          <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",marginBottom:"9px"}}>
-            <span style={{fontFamily:"'IBM Plex Mono', monospace",fontSize:"9px",letterSpacing:"3px",color:"#6b6660",textTransform:"uppercase"}}>Confidence</span>
-            <span ref={el=>setRef('pConfNum', el)} style={{fontFamily:"'IBM Plex Mono', monospace",fontSize:"13px",color:"#c98a4b"}}></span>
-          </div>
-          <div style={{height:"3px",borderRadius:"3px",background:"rgba(255,255,255,.06)",overflow:"hidden"}}>
-            <div ref={el=>setRef('pConfBar', el)} style={{height:"100%",width:"0%",background:"linear-gradient(90deg, #7a4a28, #c98a4b)",borderRadius:"3px",transition:"width 1s cubic-bezier(.2,.7,.2,1)"}}></div>
-          </div>
-        </div>
-    
-        <div>
-          <div style={{fontFamily:"'IBM Plex Mono', monospace",fontSize:"9px",letterSpacing:"3px",color:"#6b6660",textTransform:"uppercase",marginBottom:"10px"}}>Output Preview</div>
-          <div style={{padding:"16px 16px",border:"1px solid rgba(255,255,255,.06)",borderRadius:"11px",background:"rgba(0,0,0,.28)"}}>
-            <div ref={el=>setRef('pOut', el)} style={{fontSize:"13px",lineHeight:"1.5",color:"#cdc7bd",letterSpacing:".1px"}}></div>
-          </div>
-        </div>
+
+        {/*The single reasoning stream. Replaces five labelled sections and the
+           floating Mission Control panel: Current Objective, Live Reasoning and
+           the orchestration read-out all said the same thing in three places.
+           Fed by real DecisionTrace events from the backend — the previous
+           content cycled three hard-coded sentences per department, identical on
+           every turn, under a heading that claimed it was live.*/}
+        <div ref={el=>setRef('pStream', el)} style={{display:"flex",flexDirection:"column",gap:"9px"}}></div>
       </div>
     
       {/*HIDDEN DEV MODE — Ctrl+Shift+D. Never visible in production use, purely diagnostic.*/}

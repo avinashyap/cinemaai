@@ -1,7 +1,8 @@
-/* Mission Control — scoped styles for the floating orchestration panel.
-   Kept in its own file, with a cai-mc- prefix, so nothing here can affect an
-   existing rule in styles.css. Removing the panel means deleting this file and
-   one import; no existing selector is touched. */
+/* Reasoning stream — scoped styles for the contextual panel's live steps.
+   The floating Mission Control panel these were written for has been removed;
+   its content now streams into the existing right-hand panel. Kept in its own
+   file behind a cai-mc- prefix so nothing here can affect a rule in
+   styles.css. */
 
 /* The status dot. A slow breath, matching the app's existing cai-breathe
    idiom — it marks a live subscription, not progress on any task. */
@@ -27,4 +28,18 @@
 @media (prefers-reduced-motion: reduce) {
   .cai-mc-pulse,
   .cai-mc-line { animation: none; }
+}
+
+/* Contextual panel visibility.
+   A class rather than a per-frame opacity write: CSS transitions are GPU-driven
+   and keep running when requestAnimationFrame is throttled, so the panel cannot
+   be left stuck open (or stuck shut) by a stalled render loop. The panel's own
+   inline transition supplies the easing. */
+.cai-context-open {
+  opacity: 1 !important;
+  transform: translateX(0) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cai-context-open { transition: opacity .2s linear !important; }
 }
