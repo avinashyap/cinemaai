@@ -11,6 +11,25 @@ move.**
 
 ## 0. The governing principle
 
+**The priority order, and the tiebreaker for every decision:**
+
+1. **Human conversation.** Talking to Atlas must feel like talking to a person —
+   instant, natural, uninterrupted. This wins every conflict.
+2. **Agent orchestration.** The team's real work, second — it serves the
+   conversation, never delays it.
+3. **Visual storytelling.** The galaxy supports what Atlas is already doing,
+   third — it never gates speech and never competes with it.
+4. Everything else is implementation detail.
+
+When two goals conflict, the lower number wins. Audio before animation. A direct
+answer before a summoned team. A calm interface before a busy one. This is why
+speech is audio-first (the response starts the instant a sentence exists, not
+when an animation permits), why Conversation and Knowledge answer directly with
+no orchestration, and why the contextual panel only appears when there is
+genuine coordination to show.
+
+---
+
 **The user is speaking with one intelligent person. That person is Atlas.**
 
 Atlas is the face, the voice, the personality and the relationship. The six
