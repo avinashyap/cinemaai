@@ -18,11 +18,19 @@ export function emitOrchestrationEvent(type, payload) {
 }
 
 // Reconnects on its own (native EventSource retry), but we surface connection state
-// for the debug overlay and guard against duplicate subscriptions from a caller that
-// forgets to unsubscribe first.
+// for the debug overlay.
+//
+// ONE EventSource, MANY listeners. The previous implementation closed the existing
+// connection on every subscribe, so a second subscriber silently stole the stream
+// from the first — fine while exactly one consumer existed, but it means adding any
+// second listener (Mission Control) would stop AtlasOS receiving events. Listeners
+// are now held in a set: the socket opens on the first subscribe and closes when the
+// last one unsubscribes. The exported API is unchanged.
 let _es = null;
-export function subscribeOrchestrationEvents(onEvent) {
-  if (_es) { try { _es.close(); } catch (_) {} _es = null; }
+const _listeners = new Set();
+
+function _openStream() {
+  if (_es) return;
   _connectionState = 'connecting';
   try {
     _es = new EventSource('/api/orchestrate/stream');
@@ -30,9 +38,25 @@ export function subscribeOrchestrationEvents(onEvent) {
     _es.onerror = () => { _connectionState = 'closed'; };   // EventSource auto-retries
     _es.onmessage = (m) => {
       if (!m.data || m.data.charAt(0) === ':') return;
-      try { onEvent(JSON.parse(m.data)); } catch (_) {}
+      let evt;
+      try { evt = JSON.parse(m.data); } catch (_) { return; }
+      // A throwing listener must never take down the stream for the others.
+      _listeners.forEach((fn) => { try { fn(evt); } catch (_) {} });
     };
   } catch (_) { _connectionState = 'closed'; }
-  return () => { _connectionState = 'idle'; try { _es && _es.close(); } catch (_) {} _es = null; };
+}
+
+function _closeStreamIfIdle() {
+  if (_listeners.size) return;
+  _connectionState = 'idle';
+  try { _es && _es.close(); } catch (_) {}
+  _es = null;
+}
+
+export function subscribeOrchestrationEvents(onEvent) {
+  if (typeof onEvent !== 'function') return () => {};
+  _listeners.add(onEvent);
+  _openStream();
+  return () => { _listeners.delete(onEvent); _closeStreamIfIdle(); };
 }
 

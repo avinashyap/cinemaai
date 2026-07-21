@@ -22,10 +22,12 @@ from __future__ import annotations
 
 import logging
 import time
+import uuid
 from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 from ..memory import MemoryManager
+from . import narration
 from .decisions import DecisionTrace, Route, Verdict
 from .policy import MemoryDecisionEngine, PolicyConfig
 from .prompts import compose_atlas_prompt, compose_specialist_prompt
@@ -46,11 +48,29 @@ class Atlas:
 
     def __init__(self, memory: MemoryManager,
                  stream_fn: StreamFn | None = None,
-                 policy: PolicyConfig | None = None) -> None:
+                 policy: PolicyConfig | None = None,
+                 emit: Callable[[dict], None] | None = None) -> None:
         self.memory = memory
         self.stream_fn = stream_fn
         self.decisions = MemoryDecisionEngine(memory, policy)
+        #: Publishes orchestration events to whatever is listening. Injected
+        #: rather than imported so Atlas stays independent of the HTTP layer;
+        #: a None emitter makes every publish a no-op.
+        self.emit = emit
         self._mission_cursor = 0
+
+    def _narrate(self, narration, turn_id: str | None = None) -> None:
+        """Publish one narration event. Never raises into the turn.
+
+        A broken subscriber must not be able to fail a user's request, so
+        failures here are swallowed deliberately.
+        """
+        if self.emit is None:
+            return
+        try:
+            self.emit(narration.to_event(turn_id))
+        except Exception:  # noqa: BLE001
+            log.debug("atlas: event emit failed", exc_info=True)
 
     # --------------------------------------------------------------- planning
     def orchestrate(self, utterance: str) -> dict[str, Any]:
@@ -97,13 +117,39 @@ class Atlas:
         Yields dicts rather than SSE frames so the same generator can serve
         HTTP, a WebSocket, a test, or an in-process caller.
         """
+        # Scopes every event this turn publishes. Two turns in flight at once
+        # would otherwise interleave into one stream where each line is true
+        # but the sequence is not.
+        turn_id = uuid.uuid4().hex[:12]
         trace = DecisionTrace(utterance=utterance)
+
+        # Acknowledged before any work begins — this is the first thing the
+        # user sees, and it is true the moment it is sent.
+        self._narrate(narration.received(utterance), turn_id)
+
         plan = self.orchestrate(utterance)
+
+        # Planning is complete in microseconds, so these fire almost together.
+        # That is the honest picture: the work really is that fast, and the
+        # panel is not paced to pretend otherwise.
+        if plan["sources"]:
+            self._narrate(narration.knowledge_consulted(plan["sources"]),
+                          turn_id)
+        selected = [SPECIALISTS[i].name for i in plan["engaged"]]
+        lead = (SPECIALISTS[plan["primary"]].name
+                if plan["primary"] is not None else None)
+        self._narrate(narration.specialists_selected(selected, lead),
+                      turn_id)
 
         yield {"type": "plan", "plan": _plan_wire(plan)}
 
         # ---- 1. Memory ----------------------------------------------------
+        memory_started = time.perf_counter()
         hits = await self.decisions.gather(utterance, trace)
+        self._narrate(narration.memory_searched(
+            domains=len(self.decisions.policy.consulted_kinds),
+            candidates=len(hits),
+            ms=(time.perf_counter() - memory_started) * 1000), turn_id)
 
         replay = None
         if allow_memory_answer:
@@ -115,11 +161,16 @@ class Atlas:
 
         if replay is not None:
             answer = (replay.record.payload or {}).get("atlasText") or ""
+            from .policy import confidence_for
+            confidence, _, _ = confidence_for(utterance, replay)
+            self._narrate(narration.memory_hit(confidence), turn_id)
             trace.route = Route.MEMORY
             trace.llm_calls_avoided += 1
             # Streamed in one frame: the client's SSE reader is identical
             # either way, so a replayed answer needs no special handling.
             yield {"type": "token", "token": answer}
+            self._narrate(narration.complete(
+                Route.MEMORY.value, 0, 1, trace.elapsed_ms), turn_id)
             yield {"type": "done", "full": answer,
                    "route": Route.MEMORY.value,
                    "trace": trace.to_dict()}
@@ -128,6 +179,12 @@ class Atlas:
 
         # ---- 2. Context for the model -------------------------------------
         context = self.decisions.context_for(utterance, hits, trace)
+
+        lead_confidence = None
+        if plan["primary"] is not None:
+            lead_confidence = (plan["briefs"].get(plan["primary"]) or {}).get("conf")
+        self._narrate(narration.plan_ready(len(plan["engaged"]),
+                                           lead_confidence), turn_id)
 
         # ---- 3. Is a model actually reachable? ----------------------------
         if self.stream_fn is None:
@@ -145,6 +202,8 @@ class Atlas:
             # can never engage and the whole decision engine looks inert.
             await self._remember(utterance, answer, plan,
                                  session_id=session_id, project=project)
+            self._narrate(narration.complete(
+                Route.TEMPLATE.value, 0, 1, trace.elapsed_ms), turn_id)
             yield {"type": "done", "full": answer,
                    "route": Route.TEMPLATE.value, "trace": trace.to_dict()}
             log.info("atlas turn %s", trace.summary())
@@ -162,6 +221,7 @@ class Atlas:
                       for h in context],
         )
 
+        self._narrate(narration.model_called([]), turn_id)
         trace.route = Route.LLM
         trace.llm_calls += 1
         started = time.perf_counter()
@@ -172,6 +232,9 @@ class Atlas:
             async for token in self.stream_fn(request):
                 if first_token_ms is None:
                     first_token_ms = (time.perf_counter() - started) * 1000
+                    # The first real token has arrived — the response is
+                    # genuinely under way, so the panel can stand down.
+                    self._narrate(narration.responding(Route.LLM.value), turn_id)
                 full += token
                 yield {"type": "token", "token": token}
         except Exception as exc:  # noqa: BLE001 — must degrade, never 500
@@ -194,6 +257,9 @@ class Atlas:
         await self._remember(utterance, full, plan,
                              session_id=session_id, project=project)
 
+        self._narrate(narration.complete(
+            trace.route.value, trace.llm_calls, trace.llm_calls_avoided,
+            trace.elapsed_ms), turn_id)
         yield {"type": "done", "full": full, "route": trace.route.value,
                "trace": trace.to_dict()}
         log.info("atlas turn %s", trace.summary())

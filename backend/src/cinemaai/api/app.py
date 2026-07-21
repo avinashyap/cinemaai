@@ -37,9 +37,19 @@ from .settings import settings
 
 log = logging.getLogger("cinemaai.api")
 
+def _publish_atlas_event(event: dict[str, Any]) -> None:
+    """Forward an Atlas orchestration event to every connected client.
+
+    Stamped here rather than in Atlas so the orchestrator stays free of
+    transport concerns. `ts` matches the shape bridge.js already receives from
+    the browser-side engine, so subscribers need no special handling.
+    """
+    event_bus.publish({**event, "ts": int(time.time() * 1000)})
+
+
 #: Atlas owns every request. Its stream function is attached per-request in
 #: /api/atlas/turn once the provider chain for that turn is known.
-atlas = Atlas(memory_store.manager)
+atlas = Atlas(memory_store.manager, emit=_publish_atlas_event)
 
 SSE_HEADERS = {
     "Cache-Control": "no-cache",

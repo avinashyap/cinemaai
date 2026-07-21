@@ -1,0 +1,30 @@
+/* Mission Control — scoped styles for the floating orchestration panel.
+   Kept in its own file, with a cai-mc- prefix, so nothing here can affect an
+   existing rule in styles.css. Removing the panel means deleting this file and
+   one import; no existing selector is touched. */
+
+/* The status dot. A slow breath, matching the app's existing cai-breathe
+   idiom — it marks a live subscription, not progress on any task. */
+@keyframes cai-mc-pulse {
+  0%, 100% { opacity: .35; }
+  50%      { opacity: 1; }
+}
+.cai-mc-pulse {
+  animation: cai-mc-pulse 2.4s ease-in-out infinite;
+}
+
+/* Each line arrives as its event does. The animation is short enough to read
+   as "this just landed" rather than as a loading effect, and it never gates
+   the arrival of the next event. */
+@keyframes cai-mc-line-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.cai-mc-line {
+  animation: cai-mc-line-in .26s cubic-bezier(.2, .7, .2, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cai-mc-pulse,
+  .cai-mc-line { animation: none; }
+}

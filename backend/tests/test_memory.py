@@ -222,9 +222,22 @@ def test_vector_index_downgrades_rather_than_returning_nothing():
     assert build_index("vector", NullEmbeddingProvider()).name == "lexical"
 
 
-def test_openai_embedder_without_a_key_falls_back_to_null():
+def test_openai_embedder_without_a_key_falls_back_to_null(monkeypatch):
+    # The environment must be controlled explicitly. An empty api_key option
+    # is indistinguishable from "not supplied", so the builder falls through to
+    # OPENAI_API_KEY — which means this test silently passed only on machines
+    # that happened to have no key configured.
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     provider = build_embedder("openai", api_key="")
     assert provider.enabled is False
+
+
+def test_openai_embedder_uses_the_environment_key_when_none_is_passed(
+        monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-not-a-real-key")
+    provider = build_embedder("openai")
+    assert provider.enabled is True
+    assert provider.name == "openai"
 
 
 # --------------------------------------------------------------- collections

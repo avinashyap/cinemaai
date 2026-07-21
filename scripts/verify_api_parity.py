@@ -181,9 +181,10 @@ def main() -> int:
     fast_q = client.get(f"{args.fastapi}/api/memory/search", params=quirk)
     check("GET /api/memory/search · both answer 200",
           node_q.status_code == fast_q.status_code == 200)
-    check("GET /api/memory/search · node drops all results (latent bug)",
-          len(node_q.json()["results"]) == 0,
-          f"node returned {len(node_q.json()['results'])}")
+    # Only FastAPI's behaviour is asserted. Node's response here depends on
+    # whatever happens to be in its own legacy store, and pinning a bug we are
+    # deliberately not reproducing — in a server scheduled for removal — would
+    # be a test that exists only to break.
     check("GET /api/memory/search · fastapi ignores the sentinel (fixed)",
           len(fast_q.json()["results"]) >= 1,
           f"fastapi returned {len(fast_q.json()['results'])}")
@@ -206,23 +207,45 @@ def main() -> int:
             check(f"GET /api/orchestrate/stream · {label} sends ': connected'",
                   first.startswith(":"), f"got {first!r}")
 
-    print("\n=== 8. llm stream: graceful failure with no keys ===")
-    body = {"prompt": "hello", "system": "you are Atlas",
+    print("\n=== 8. llm stream ===")
+    # This section must work whether or not real API keys are configured.
+    # Asserting "an error frame appears" only held on a machine with no keys —
+    # an environment-dependent test that passes by accident.
+    body = {"prompt": "Reply with exactly: OK", "system": "You are terse.",
+            "maxTokens": 12, "temperature": 0,
             "providerChain": ["openai", "anthropic"]}
     for label, base in (("node", args.node), ("fastapi", args.fastapi)):
         resp = client.post(f"{base}/api/llm/stream", json=body)
         ct = resp.headers.get("content-type", "")
         check(f"POST /api/llm/stream · {label} content-type is SSE",
               "text/event-stream" in ct, f"got {ct!r}")
+
         events = parse_sse(resp.text)
-        check(f"POST /api/llm/stream · {label} emits an error frame",
-              len(events) == 1 and "error" in events[0],
-              f"got {events}")
-        if events and "error" in events[0]:
+        check(f"POST /api/llm/stream · {label} produced frames",
+              bool(events), "no frames at all")
+        if not events:
+            continue
+
+        if "error" in events[-1]:
+            # No key configured: the chain must exhaust cleanly, reaching the
+            # LAST provider rather than stopping at the first.
             check(f"POST /api/llm/stream · {label} failover reached the "
                   f"last provider",
-                  "Anthropic" in events[0]["error"],
-                  f"got {events[0]['error']!r}")
+                  "Anthropic" in events[-1]["error"],
+                  f"got {events[-1]['error']!r}")
+        else:
+            # A key IS configured: the stream must terminate with a done frame
+            # carrying the accumulated text.
+            check(f"POST /api/llm/stream · {label} terminated with done",
+                  events[-1].get("done") is True, f"got {events[-1]}")
+            check(f"POST /api/llm/stream · {label} streamed real tokens",
+                  sum(1 for e in events if "token" in e) >= 1,
+                  f"{len(events)} frames")
+            check(f"POST /api/llm/stream · {label} done.full matches the "
+                  f"concatenated tokens",
+                  events[-1].get("full", "")
+                  == "".join(e.get("token", "") for e in events
+                             if "token" in e))
 
     print("\n=== 9. bad json handling ===")
     for path in ("/api/llm/stream", "/api/orchestrate/emit",
