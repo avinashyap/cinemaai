@@ -151,6 +151,14 @@ class AtlasLogic extends DCLogic {
     // failure leaves the click path exactly as it was.
     this.setPhase(1);   // Listening, not Sleep
     this._autoWakeT = setTimeout(() => { try { this.ensureVoice(); } catch (_) {} }, 0);
+    // Safety net for the microphone gesture requirement: the auto-wake above is
+    // best-effort (browsers block getUserMedia without a user gesture on a fresh
+    // origin), so the FIRST interaction anywhere — click or key — grants the mic.
+    // ensureVoice is idempotent and retryable, so this simply guarantees a
+    // gesture reaches it even if the user never clicks the stage itself.
+    this._gestureWake = () => { try { this.ensureVoice(); } catch (_) {} };
+    window.addEventListener('pointerdown', this._gestureWake);
+    window.addEventListener('keydown', this._gestureWake);
     this._resize = () => this.resize();
     window.addEventListener('resize', this._resize);
     this.resize();
@@ -180,6 +188,10 @@ class AtlasLogic extends DCLogic {
     window.removeEventListener('keydown', this._onKey);
     this._voiceWanted = false; this._recRunning = false;
     if (this._autoWakeT) clearTimeout(this._autoWakeT);
+    if (this._gestureWake) {
+      window.removeEventListener('pointerdown', this._gestureWake);
+      window.removeEventListener('keydown', this._gestureWake);
+    }
     if (this._recRestartT) clearTimeout(this._recRestartT);
     try { if (this.rec) { this.rec.onend = null; this.rec.abort ? this.rec.abort() : this.rec.stop(); } } catch (_) {}
     if (this._micRaf) cancelAnimationFrame(this._micRaf);
@@ -344,15 +356,20 @@ class AtlasLogic extends DCLogic {
     } catch (e) { /* audio optional — never block speech */ }
   }
 
+  // Bring voice up. Safe to call repeatedly, and MUST be — the microphone's
+  // getUserMedia needs a user gesture the first time in most browsers, so the
+  // gesture-less auto-wake on load often can't grant it. The one-shot lock this
+  // used to have meant that first silent failure permanently disabled voice: a
+  // later click early-returned and the mic never started. Now every call retries
+  // whatever isn't yet live, so the auto-wake is best-effort and the user's first
+  // interaction reliably starts listening.
   ensureVoice() {
-    if (this._voiceInit) return; this._voiceInit = true;
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) { this.voiceActive = false; return; }
-    this._recBackoff = 400; this._voiceWanted = true;
-    this.startRecognition();
-    // voiceActive only becomes true once real mic access is granted (see startMicMeter),
-    // so environments without a mic fall back cleanly to the click-driven runtime.
-    this.startMicMeter();
+    this._voiceWanted = true;
+    this._recBackoff = this._recBackoff || 400;
+    if (!this._recRunning) this.startRecognition();
+    if (!this.voiceActive && !this._micRequesting) this.startMicMeter();
   }
 
   startRecognition() {
@@ -380,9 +397,12 @@ class AtlasLogic extends DCLogic {
   }
 
   startMicMeter() {
+    if (this.voiceActive || this._micRequesting) return;   // already live / in-flight
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { this.voiceActive = false; return; }
     const t0 = performance.now();
+    this._micRequesting = true;
     navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }).then((stream) => {
+      this._micRequesting = false;
       log.info('perf.mic_ready', { ms: Math.round(performance.now() - t0) });
       this.voiceActive = true;   // full-duplex voice is live
       this._micStream = stream;   // retained so tracks can be released on unmount
@@ -409,7 +429,13 @@ class AtlasLogic extends DCLogic {
         this._micRaf = requestAnimationFrame(tick);
       };
       tick();
-    }).catch(() => {});
+    }).catch((err) => {
+      // Denied or deferred (commonly: no user gesture yet). Clear the in-flight
+      // flag so the next user interaction retries — never lock voice out on a
+      // first silent failure.
+      this._micRequesting = false;
+      log.info('perf.mic_unavailable', { name: err && err.name });
+    });
   }
 
   // ---- Self-echo rejection --------------------------------------------------
