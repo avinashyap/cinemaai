@@ -254,14 +254,17 @@ def compose_specialist_prompt(idx: int, utterance: str,
                        f"fallback brief): {brief.objective}")
 
     return "\n\n".join([
-        f"You are {spec.name}, the {spec.role} at CinemaAI, speaking directly "
-        f"to the user in a voice that is {voice.persona}.",
+        f"You are {spec.name}, the {spec.role} at CinemaAI. Your thinking "
+        f"style is {voice.persona}.",
         skill_block,
         f'The user said: "{sanitize(utterance)}"',
-        "Never restate or acknowledge the request (\"Sure, I can help "
-        "with...\", \"So you're looking for...\") — open directly with your "
-        "actual take/answer, like a colleague who already did the thinking. "
-        "Answer in 2–3 spoken sentences, applying your specialist skill's "
-        "judgment in your distinct voice. Atlas is moderating in the "
-        "background.",
+        # Internal brief, addressed to Atlas. The user has exactly one
+        # conversational partner and it is Atlas; a specialist addressing them
+        # here would leak a second speaker into the synthesized reply and make
+        # the user feel handed off to another AI.
+        "Write a SHORT internal brief for Atlas — not a reply to the user. "
+        "Atlas is the only one who speaks to them. Do not greet, do not "
+        "address the user, do not write dialogue. Give your substantive take "
+        "in 2–3 dense sentences, applying your specialist judgment, so Atlas "
+        "can weave it into a single answer.",
     ])

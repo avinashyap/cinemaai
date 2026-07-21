@@ -9,6 +9,40 @@ move.**
 
 ---
 
+## 0. The governing principle
+
+**The user is speaking with one intelligent person. That person is Atlas.**
+
+Atlas is the face, the voice, the personality and the relationship. The six
+specialists are Atlas's internal organisation — they support Atlas, they never
+replace Atlas, and they never address the user. The user never speaks to
+Mercer, never switches conversation, never feels handed off.
+
+    "I'll have Mercer look into strategy."
+    "Nova is reviewing similar projects."
+    "Koto is already planning production."
+
+The reference is JARVIS, not a dashboard: one conversation, one personality,
+one trusted relationship, an invisible elite team working behind it. The user
+should forget the specialists are separate models and simply experience Atlas
+as extraordinarily capable.
+
+**This principle outranks every other UI and interaction decision.** Three
+rules follow from it, and all three are enforced by tests:
+
+1. **One voice.** Every TTS call site uses `atlasVoice()`. The per-department
+   entries in `VOICE` are internal thinking-style metadata for prompts; handing
+   one to speech synthesis would put a second AI in the room.
+2. **Specialists write to Atlas, never to the user.** `compose_specialist_prompt`
+   produces an *internal brief*. Atlas reads it and speaks one synthesized
+   reply. A specialist addressing the user would leak a second speaker.
+3. **Atlas is always the grammatical subject.** The contextual panel reads
+   "I've asked Mercer to take this", not "Mercer — Strategy Director".
+   Synthesis names people, never departments: "Nova's on it", never
+   "Creative is supporting".
+
+---
+
 ## 1. Architecture
 
 ```

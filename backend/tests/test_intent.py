@@ -379,3 +379,42 @@ def test_conversation_fallbacks_are_distinct_and_in_voice():
     # Never an assistant-voice reply.
     for probe in ("hi", "thanks", "who are you", "what can you do"):
         assert "help you" not in conversation_fallback(probe).lower()
+
+
+# ---------------------------------------------------------- one voice, one partner
+# CinemaAI's core philosophy: the user speaks with ONE intelligent person, Atlas.
+# Specialists are Atlas's internal organisation — they support Atlas, they never
+# replace Atlas and never address the user. These tests make that enforceable
+# rather than a convention someone can quietly break with a prompt edit.
+def test_specialist_prompts_are_internal_briefs_not_replies():
+    from cinemaai.atlas.prompts import compose_specialist_prompt
+
+    prompt = compose_specialist_prompt(0, "how should we position the launch")
+    assert "internal brief for Atlas" in prompt
+    assert "Atlas is the only one who speaks to them" in prompt
+    # The phrasing that used to make a specialist address the user directly.
+    assert "speaking directly to the user" not in prompt
+
+
+def test_atlas_prompts_never_hand_the_conversation_over():
+    from cinemaai.atlas.prompts import (compose_atlas_prompt,
+                                        compose_conversation_prompt,
+                                        compose_knowledge_prompt)
+
+    plan = {"userText": "plan the launch", "domains": ["Strategy"],
+            "sources": ["Marketing Operating System"]}
+    for request in (compose_atlas_prompt(plan),
+                    compose_conversation_prompt("hi"),
+                    compose_knowledge_prompt("what is docker")):
+        system = request["system"]
+        assert "You are Atlas" in system
+
+
+def test_atlas_refers_to_specialists_by_name_never_by_department():
+    """"Creative is supporting" reads as a system; "Nova's on it" reads as a team."""
+    from cinemaai.atlas.reasoning import Synthesis
+
+    line = Synthesis.respond(["Strategy", "Creative"])
+    assert "Mercer" in line and "Nova" in line
+    for department in ("Strategy", "Creative", "Marketing", "Production"):
+        assert department not in line

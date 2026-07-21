@@ -483,7 +483,7 @@ class AtlasLogic extends DCLogic {
       const turn = this._turnId = (this._turnId || 0) + 1;
       // LATENCY FIX: the network call now starts the instant end-of-turn fires, in parallel
       // with the 500ms listen-beat animation, instead of waiting for the timeout to elapse.
-      const pending = AtlasLLM.complete(this.engine.specialistPrompt(idx, utterance));
+      const pending = AtlasLLM.complete(this.engine.atlasFocusPrompt(idx, utterance));
       clearTimeout(this._eotT);
       this._eotT = setTimeout(() => this.speakSpecialist(idx, utterance, pending), 500);
       return;
@@ -757,13 +757,18 @@ class AtlasLogic extends DCLogic {
     this.setPhase(0);   // → Sleep, ready to listen again
   }
 
+  // Atlas answering ABOUT a focused specialist. Named for the mode, not the
+  // speaker: the voice is always Atlas's, and the reply refers to the specialist
+  // in the third person. Previously this used engine.voiceFor(idx) — a different
+  // rate/pitch per department — so the user heard a second AI take over the
+  // conversation. One personality, start to finish.
   speakSpecialist(idx, utterance, pending) {
     if (idx == null || !this.engine) return;
-    const style = this.engine.voiceFor(idx);
+    const style = this.engine.atlasVoice();
     const fallback = this.engine.specialistReply(idx, utterance);
     const turn = this._turnId;
     const done = () => {};
-    (pending || AtlasLLM.complete(this.engine.specialistPrompt(idx, utterance))).then((txt) => {
+    (pending || AtlasLLM.complete(this.engine.atlasFocusPrompt(idx, utterance))).then((txt) => {
       if (turn !== this._turnId) return;              // barged-in: drop the stale reply
       this.speak((txt || fallback).trim(), style, done);
     }).catch((e) => {
@@ -777,7 +782,7 @@ class AtlasLogic extends DCLogic {
   fillPanel(idx, brief) {
     if (idx == null || !brief) return;
     const r = this.refs, a = this.agents[idx];
-    if (r.pLead) r.pLead.textContent = `Delegating to ${a.name} — ${(brief.role || a.role)}.`;
+    if (r.pLead) r.pLead.textContent = `I've asked ${a.name} to take this — ${(brief.role || a.role)}.`;
   }
 
   // ---- Live reasoning stream -------------------------------------------
@@ -877,7 +882,9 @@ class AtlasLogic extends DCLogic {
     this.ember += (emberTarget - this.ember) * (1 - Math.exp(-1.2 * dt));
       tgt = phase; tgtEnergy = phase.energy;
     }
-    const dispName = this.mode === 'specialist' ? 'Specialist' : this.PHASES[this.phaseIdx].name;
+    // Never "Specialist": the user has not switched to anyone. Atlas has simply
+    // brought one colleague's work to the front of the conversation.
+    const dispName = this.mode === 'specialist' ? 'Focused' : this.PHASES[this.phaseIdx].name;
     // ease factors toward the target — inertia gives every transition weight
     const k = 1 - Math.exp(-1.9 * dt);
     for (const key of ['speed', 'alpha', 'coreScale', 'ringVis']) {
