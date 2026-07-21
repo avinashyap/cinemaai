@@ -442,7 +442,12 @@ export function createAtlasEngine() {
       `Your team's actual work on this${live ? ', each in their own words' : ''}, already done (weave the real content in naturally, crediting whoever leads by name — don't just list this mechanically):\n${roster}`,
       `Answer in at most 3–4 short spoken sentences, giving the real concept/answer up front.`,
     ].filter(Boolean).join('\n\n');
-    return { system, prompt, temperature: 0.5 };
+    // `utterance` carries the raw user text alongside the composed prompt. The
+    // default provider ignores it; AtlasProvider (VITE_ORCHESTRATOR=backend)
+    // sends it instead of the prompt, because backend Atlas composes its own
+    // and needs the unprocessed input to check memory against. Additive — the
+    // shipped path is byte-for-byte unchanged.
+    return { system, prompt, temperature: 0.5, utterance: plan.userText };
   }
 
   // LLM prompt for a specialist speaking directly (Specialist Mode). The assigned

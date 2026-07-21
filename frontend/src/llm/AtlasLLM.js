@@ -6,11 +6,31 @@
 // only place a vendor API key ever lives. Provider selection (and failover) is
 // still driven by VITE_LLM_PROVIDER; the backend executes the chain server-side.
 import { BackendProvider } from './providers/BackendProvider.js';
+import { AtlasProvider } from './providers/AtlasProvider.js';
+
+// Which orchestrator resolves a turn. Selected by VITE_ORCHESTRATOR:
+//
+//   local   (default) — the in-browser engine.js composes the prompt and the
+//                       backend streams a model. This is the shipped path.
+//   backend           — the raw utterance goes to the Python Atlas, which
+//                       checks memory first and may answer with no model call.
+//
+// Default is 'local' so behaviour is unchanged until the flag is set
+// deliberately. engine.js remains the fallback implementation and is not
+// removed until backend parity is signed off.
+function selectProvider() {
+  const env = (typeof import.meta !== 'undefined' && import.meta.env) || {};
+  const mode = (env.VITE_ORCHESTRATOR || 'local').trim().toLowerCase();
+  return mode === 'backend' ? new AtlasProvider() : new BackendProvider();
+}
 
 class AtlasLLMGateway {
   constructor() {
-    this._provider = new BackendProvider();
+    this._provider = selectProvider();
   }
+
+  /** Which orchestrator is active (diagnostics only — never branch on this). */
+  get orchestrator() { return this._provider.constructor.id; }
 
   /**
    * The provider chain from VITE_LLM_PROVIDER. A single name ("openai") is the common

@@ -28,12 +28,18 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from . import __version__
+from ..atlas import Atlas
+from ..atlas.orchestrator import _plan_wire
 from .events import event_bus
 from .llm_providers import PROVIDERS, ProviderError
 from .memory_store import memory_store
 from .settings import settings
 
 log = logging.getLogger("cinemaai.api")
+
+#: Atlas owns every request. Its stream function is attached per-request in
+#: /api/atlas/turn once the provider chain for that turn is known.
+atlas = Atlas(memory_store.manager)
 
 SSE_HEADERS = {
     "Cache-Control": "no-cache",
@@ -260,6 +266,101 @@ async def memory_facts_add(request: Request) -> Response:
     fact = await memory_store.add_fact(payload.get("text"),
                                        payload.get("tags") or [])
     return JSONResponse(fact)
+
+
+# ---------------------------------------------------------------------- atlas
+def _atlas_stream_fn(chain: list[str]):
+    """Adapt the provider chain into the single stream function Atlas expects.
+
+    Atlas must not know about provider names, failover or HTTP — it asks for
+    tokens. The failover policy (never switch provider after the first token)
+    is preserved here, in one place, shared with /api/llm/stream.
+    """
+
+    async def stream(request: dict) -> AsyncIterator[str]:
+        last_error: Exception | None = None
+        for name in chain:
+            provider = PROVIDERS.get(name)
+            if provider is None:
+                continue
+            saw_token = False
+            try:
+                async for token in provider(request):
+                    saw_token = True
+                    yield token
+                return
+            except Exception as exc:  # noqa: BLE001
+                last_error = exc
+                if saw_token:
+                    break
+        if last_error:
+            raise last_error
+
+    return stream
+
+
+@app.post("/api/atlas/plan")
+async def atlas_plan(request: Request) -> Response:
+    """The mission plan for an utterance. Pure, fast, no model, no memory.
+
+    Verified byte-for-byte against engine.js by scripts/verify_atlas_parity.py.
+    """
+    try:
+        payload = await request.json()
+    except (json.JSONDecodeError, ValueError):
+        return Response(content="bad json", status_code=400)
+
+    plan = atlas.orchestrate(payload.get("utterance") or "")
+    return JSONResponse(_plan_wire(plan))
+
+
+@app.post("/api/atlas/turn")
+async def atlas_turn(request: Request) -> Response:
+    """A full Atlas turn, streamed.
+
+    Frames match /api/llm/stream exactly — {token} / {done, full} / {error} —
+    so the browser's existing SSE reader consumes this with no changes. The
+    `done` frame carries two extra fields, `route` and `trace`; the client
+    ignores unknown keys, which is what makes this backwards compatible.
+    """
+    try:
+        payload = await request.json()
+    except (json.JSONDecodeError, ValueError):
+        return Response(content="bad json", status_code=400)
+
+    chain = payload.get("providerChain") or ["openai"]
+    if not isinstance(chain, list) or not chain:
+        chain = ["openai"]
+
+    # Only hand Atlas a model if one is actually configured. Without this it
+    # would attempt a call, fail, and fall back — slower than knowing upfront.
+    stream_fn = (_atlas_stream_fn(chain)
+                 if settings.configured_providers() else None)
+    atlas.stream_fn = stream_fn
+
+    async def generate() -> AsyncIterator[str]:
+        try:
+            async for event in atlas.run_turn(
+                    payload.get("utterance") or payload.get("prompt") or "",
+                    session_id=payload.get("sessionId"),
+                    project=payload.get("project"),
+                    allow_memory_answer=payload.get("allowMemoryAnswer", True),
+            ):
+                kind = event.get("type")
+                if kind == "token":
+                    yield _frame({"token": event["token"]})
+                elif kind == "plan":
+                    yield _frame({"plan": event["plan"]})
+                elif kind == "done":
+                    yield _frame({"done": True, "full": event["full"],
+                                  "route": event["route"],
+                                  "trace": event["trace"]})
+        except Exception as exc:  # noqa: BLE001
+            log.exception("atlas turn failed")
+            yield _frame({"error": str(exc)})
+
+    return StreamingResponse(generate(), media_type="text/event-stream",
+                             headers=SSE_HEADERS)
 
 
 @app.get("/api/memory/stats")

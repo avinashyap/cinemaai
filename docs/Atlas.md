@@ -1,0 +1,279 @@
+# Atlas — the decision engine
+
+Atlas owns every request entering CinemaAI. It is not a router that forwards
+prompts to a model; it is the layer that decides whether a model is needed at
+all.
+
+The governing principle: **an external model is the last resort, not the first
+move.**
+
+---
+
+## 1. Architecture
+
+```
+┌───────────────────────────────────────────────────────────────────────┐
+│  React UI — presentation only                                         │
+│  Mission Control · agent ring · timeline · voice · streaming display   │
+└─────────────────────────────────┬─────────────────────────────────────┘
+                                  │  utterance
+┌─────────────────────────────────▼─────────────────────────────────────┐
+│                              ATLAS                                    │
+│                                                                       │
+│  ┌─────────────┐   ┌──────────────────┐   ┌────────────────────────┐  │
+│  │  PLANNING   │   │ DECISION ENGINE  │   │      EXECUTION         │  │
+│  │             │   │                  │   │                        │  │
+│  │ Reasoning   │   │ gather memory    │   │ replay from memory     │  │
+│  │ Retrieval   │──▶│ score confidence │──▶│ deterministic synthesis│  │
+│  │ Selection   │   │ decide the route │   │ stream from a model    │  │
+│  │ Communicat. │   │ trace everything │   │ persist the turn       │  │
+│  │ Validation  │   │                  │   │                        │  │
+│  │ Synthesis   │   └──────────────────┘   └────────────────────────┘  │
+│  └─────────────┘                                                      │
+└───────┬──────────────────────┬────────────────────────┬───────────────┘
+        │                      │                        │
+┌───────▼───────┐   ┌──────────▼──────────┐   ┌─────────▼─────────┐
+│ MemoryManager │   │  Knowledge index    │   │  LLM providers    │
+│  six domains  │   │  8 documents        │   │  openai/anthropic │
+└───────────────┘   └─────────────────────┘   └───────────────────┘
+```
+
+**Planning is pure.** `Atlas.orchestrate()` performs no I/O, calls no model and
+touches no memory. It is a deterministic function of the utterance, which is
+what makes it verifiable against the JavaScript engine that ships today —
+`scripts/verify_atlas_parity.py` asserts 307 field-level equalities across 25
+utterances.
+
+---
+
+## 2. Request lifecycle
+
+```
+utterance
+   │
+   ▼
+┌──────────────────────────────────────────┐
+│ 1. PLAN            (pure, ~30 µs)        │
+│    classify → retrieve → select →        │
+│    connect → validate → synthesize       │
+└────────────────────┬─────────────────────┘
+                     │  emits: plan
+                     ▼
+┌──────────────────────────────────────────┐
+│ 2. MEMORY          (~1.5 ms, concurrent) │
+│    search 5 domains at once              │
+└────────────────────┬─────────────────────┘
+                     │
+             ┌───────▼────────┐
+             │ confidence ≥   │   yes    ┌────────────────────────┐
+             │ threshold?     ├─────────▶│ REPLAY  route=memory   │
+             └───────┬────────┘          │ 0 model calls          │
+                     │ no                └────────────────────────┘
+                     ▼
+┌──────────────────────────────────────────┐
+│ 3. CONTEXT                               │
+│    keep only memories above the          │
+│    relevance floor — weak context costs  │
+│    tokens and degrades answers           │
+└────────────────────┬─────────────────────┘
+                     │
+             ┌───────▼────────┐
+             │ model          │   no     ┌────────────────────────┐
+             │ configured?    ├─────────▶│ SYNTHESIS route=template│
+             └───────┬────────┘          │ 0 model calls          │
+                     │ yes               └────────────────────────┘
+                     ▼
+┌──────────────────────────────────────────┐
+│ 4. LLM              route=llm            │
+│    stream tokens through to the client   │
+│    failure → fall back to synthesis      │
+└────────────────────┬─────────────────────┘
+                     ▼
+┌──────────────────────────────────────────┐
+│ 5. PERSIST                               │
+│    after the response, never before      │
+└────────────────────┬─────────────────────┘
+                     ▼
+              done + decision trace
+```
+
+Every route ends in the same frame shape, so the browser's SSE reader is
+identical whether the answer came from memory, from synthesis, or from a model.
+
+---
+
+## 3. Memory flow
+
+```
+                     utterance
+                         │
+     ┌───────────────────┼───────────────────┬──────────┬──────────┐
+     ▼                   ▼                   ▼          ▼          ▼
+┌──────────┐      ┌──────────┐      ┌──────────┐ ┌─────────┐ ┌─────────┐
+│conversat.│      │ project  │      │ creative │ │  brand  │ │semantic │
+└────┬─────┘      └────┬─────┘      └────┬─────┘ └────┬────┘ └────┬────┘
+     └─────────────────┴─────────────────┴────────────┴───────────┘
+                         │  searched CONCURRENTLY
+                         ▼           (cost = slowest, not the sum)
+                 ┌───────────────┐
+                 │ merged hits   │
+                 └───────┬───────┘
+                         ▼
+        confidence = 0.7 × coverage + 0.3 × strength
+                         │
+          ┌──────────────┼──────────────┐
+          ▼              ▼              ▼
+     ≥ 0.85         ≥ 0.15         < 0.15
+     replay        prompt context  discarded
+```
+
+**Coverage** is the fraction of the user's *meaningful* terms (stopwords
+removed) present in the record. It dominates the formula because it answers the
+question that actually matters: did the user ask this same thing before? A
+record missing a query term is very likely about something else, however high
+it scores.
+
+**Strength** is the index score squashed to 0..1 via `s / (1 + s)` — squashed
+rather than clamped so ordering above 1.0 is preserved.
+
+---
+
+## 4. Agent orchestration
+
+```
+utterance ──▶ Reasoning.classify()
+                  scores all 8 knowledge documents by keyword hits
+                          │
+                          ▼
+              Retrieval.select()
+                  drop zero scores · drop Atlas-owned docs
+                  sort by score, then priority (stable)
+                  Playbook is always the fallback authority
+                          │
+                          ▼
+              Selection.choose()
+                  document owners, in order, become the engaged specialists
+                  first owner leads · no signal → Strategy + Creative
+                          │
+                          ▼
+              Communication.edges()
+                  natural affinity pairs, PLUS the lead wired to everyone
+                  (an engaged specialist must never look detached)
+                          │
+                          ▼
+              Validation.confidence()   base + min(6, score×2), capped at 97
+                          │
+                          ▼
+              Synthesis.respond()       names only, never department strings
+```
+
+Example — *"We just got a lead from a fintech founder — are they a fit, and how
+would we price a launch film?"*
+
+```
+  documents  icp(2) · marketing(1) · creative(1) · services(1)
+  engaged    [4, 0, 5, 1]      Orion · Mercer · Nova · Ines
+  lead       4                 Orion (Sales)
+  edges      4-0, 0-5, 4-1, 0-1, 4-5
+  atlas      "Orion's on it — Qualified opportunity + relationship plan.
+              Mercer and Nova and Ines are already weighing in."
+```
+
+---
+
+## 5. The decision tree
+
+```
+                    ┌─────────────────┐
+                    │ new utterance   │
+                    └────────┬────────┘
+                             ▼
+              ┌──────────────────────────────┐
+              │ Any relevant memory at all?  │
+              └───────┬──────────────┬───────┘
+                   no │              │ yes
+                      ▼              ▼
+              ┌────────────┐  ┌───────────────────────────┐
+              │ no replay  │  │ Best candidate has:       │
+              └─────┬──────┘  │  · a usable answer ≥24ch? │
+                    │         │  · newer than 90 days?    │
+                    │         │  · confidence ≥ 0.85?     │
+                    │         └──────┬─────────────┬──────┘
+                    │            all │             │ any failed
+                    │                ▼             ▼
+                    │        ┌───────────────┐  ┌──────────┐
+                    │        │ REPLAY        │  │ no replay│
+                    │        │ 0 model calls │  └────┬─────┘
+                    │        └───────────────┘       │
+                    └──────────────┬─────────────────┘
+                                   ▼
+                    ┌──────────────────────────────┐
+                    │ Is a model configured?       │
+                    └───────┬──────────────┬───────┘
+                         no │              │ yes
+                            ▼              ▼
+                    ┌──────────────┐  ┌──────────────┐
+                    │ SYNTHESIS    │  │ CALL MODEL   │
+                    │ deterministic│  │ with context │
+                    └──────────────┘  └──────────────┘
+```
+
+Every branch is recorded as a `DecisionStep` — the question, the verdict, the
+score, the threshold and the time taken — and returned with the response. The
+cost-saving claim is only credible if it is auditable.
+
+**The bar is set to fail towards calling the model.** A wrong cached answer is
+far more damaging than a wasted call: the user sees Atlas confidently state
+something stale, and trust in the whole system goes with it.
+
+---
+
+## 6. Configuration
+
+```bash
+VITE_ORCHESTRATOR=local     # local (default) | backend
+```
+
+- **local** — `engine.js` composes the prompt in the browser and the backend
+  streams a model. This is the shipped path and remains the default.
+- **backend** — the raw utterance goes to Atlas, which may answer with no model
+  call at all.
+
+Thresholds are set in `PolicyConfig` and are per-deployment:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `memory_answer_threshold` | 0.85 | confidence needed to replay an answer |
+| `memory_context_threshold` | 0.15 | floor for spending prompt tokens |
+| `context_limit` | 5 | memories injected into a prompt |
+| `min_answer_chars` | 24 | shorter stored answers are unusable |
+| `max_replay_age_days` | 90 | older memories inform, never replay |
+
+---
+
+## 7. Measured behaviour
+
+`scripts/benchmark_atlas.py`:
+
+| Metric | Result |
+|---|---|
+| Plan overhead (pure) | **30 µs** p50 · 76 µs p95 |
+| Memory-answered turn | **1.6 ms** |
+| Model-answered turn (250 ms provider) | 265 ms |
+| Speedup on a memory hit | **161×** |
+| Calls avoided, realistic session | **8/15 (53%)** |
+| False replays | **0** |
+| Near-miss precision | **6/6** |
+
+The precision row matters more than the hit rate. A high hit rate achieved by
+replaying answers to questions the user did not ask is a correctness failure,
+not an optimisation, so the benchmark measures false replays explicitly:
+
+```
+[ok] replayed      how should we position the launch film   ← exact repeat
+[ok] called model  how should we position the teaser film   ← different asset
+[ok] called model  what should we charge for the launch film
+[ok] called model  who should direct the launch film
+[ok] called model  render the launch film in 4k
+[ok] called model  should we position the campaign around price
+```

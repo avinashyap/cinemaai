@@ -95,7 +95,8 @@ The backend owns everything else: orchestration, agent execution, research,
 memory, knowledge retrieval, tool execution, media generation, prompt and
 session management, streaming, logging and analytics.
 
-See [`docs/`](docs/) for the full architecture documentation.
+See [`docs/Atlas.md`](docs/Atlas.md) for the orchestrator and decision engine,
+and [`docs/Memory.md`](docs/Memory.md) for the memory architecture.
 
 ---
 
@@ -106,7 +107,7 @@ This repo is mid-migration from two separate projects into one. Progress:
 - [x] **Phase 0** — monorepo structure, git history preserved, cruft removed
 - [x] **Phase 1** — FastAPI backend replaces the Node API server
 - [x] **Phase 2** — modular memory: six domains, swappable providers
-- [ ] **Phase 3** — Atlas orchestration moves to Python behind a feature flag
+- [x] **Phase 3** — Atlas orchestration in Python behind a feature flag
 - [ ] **Phase 4** — agents, knowledge engine, Docker, documentation
 - [ ] **Cleanup** — remove `engine.js` and legacy code once parity is verified
 
