@@ -3,6 +3,7 @@ import { DCLogic } from './dc-logic.js';
 import { AtlasLLM } from './llm/AtlasLLM.js';
 import { AtlasSpeech } from './voice/AtlasSpeech.js';
 import { resonance, acknowledge } from './voice/AtlasVoice.js';
+import { classifyResult } from './voice/echo.js';
 import { SPECIALISTS } from './specialists.js';
 import { createExecutive } from './executive.js';
 import { createAtlasEngine, EVENT_TYPES } from './engine.js';
@@ -93,6 +94,10 @@ class AtlasLogic extends DCLogic {
     this.timelineStages = this.engine.getTimeline().map(s => ({ ...s, owner: s.ownerIdx != null ? SPECIALISTS[s.ownerIdx].name : 'Atlas' }));
     this._unsubOrch = subscribeOrchestrationEvents((evt) => log.info('orch.received', evt));
     this.voiceActive = false; this.liveTranscript = ''; this.micLevel = 0; this.sleepT = 0; this.ember = 0; this._speaking = false;
+    // Self-echo rejection state (see _isSelfEcho). _pendingSpeech is everything Atlas is
+    // currently saying this turn — the comparison target for echo detection. _echoFloor is
+    // the observed mic energy while Atlas speaks, i.e. the loudspeaker bleed level.
+    this._pendingSpeech = ''; this._echoFloor = 0; this._speechGuardUntil = 0;
     this._onKey = (e) => {
       if (e.key === 'Escape') this.exitSpecialist();
       if (e.key.toLowerCase() === 'd' && e.ctrlKey && e.shiftKey) { this.debugOpen = !this.debugOpen; this.forceUpdate(); }
@@ -331,10 +336,56 @@ class AtlasLogic extends DCLogic {
         an.getByteTimeDomainData(buf);
         let sum = 0; for (let i = 0; i < buf.length; i++) { const v = (buf[i] - 128) / 128; sum += v * v; }
         this.micLevel = Math.min(1, Math.sqrt(sum / buf.length) * 3.2);
+        // While Atlas speaks, whatever this stream hears is by definition loudspeaker
+        // bleed (it is the echo-cancelled stream, and the user is listening). Tracking it
+        // adapts the barge-in threshold to the room and output volume rather than
+        // hard-coding one environment. Decays slowly so a genuine interruption cannot
+        // drag the floor up behind it.
+        if (this._speaking) {
+          this._echoFloor = Math.max(this.micLevel, (this._echoFloor || 0) * 0.995);
+        } else {
+          this._echoFloor = (this._echoFloor || 0) * 0.98;
+        }
         this._micRaf = requestAnimationFrame(tick);
       };
       tick();
     }).catch(() => {});
+  }
+
+  // ---- Self-echo rejection --------------------------------------------------
+  //
+  // ROOT CAUSE: SpeechRecognition opens its OWN microphone capture. The
+  // echoCancellation/noiseSuppression/autoGainControl constraints in startMicMeter()
+  // apply to a different MediaStream — the level meter — and have never touched the
+  // recognition path. Verified against the live API: the recognizer exposes only
+  // grammars/lang/continuous/interimResults/maxAlternatives/processLocally/phrases,
+  // there is no audio-constraint surface, and no way to attach a MediaStream to it.
+  //
+  // So AEC cannot be applied to STT from the page. Rejection has to happen on the
+  // results, using two independent signals:
+  //
+  //   TEXT   does the transcript overlap what Atlas is CURRENTLY saying? Compared
+  //          against the full pending utterance rather than the rendered caption
+  //          (the caption lags/leads the audio), with token overlap rather than
+  //          indexOf (ASR differs in casing, punctuation and word errors), and with
+  //          NO length cap (the old `< 12` test let whole sentences straight through).
+  //
+  //   ENERGY is the microphone actually loud enough for someone in the room? The
+  //          meter stream IS echo-cancelled, so loudspeaker bleed sits near the floor
+  //          while a real speaker is well above it.
+  //
+  // A result is rejected only when it looks like Atlas's own words. Genuine barge-in
+  // is preserved: loud, non-matching speech always interrupts.
+  _isSelfEcho(heard) {
+    return classifyResult({
+      heard,
+      pendingSpeech: this._pendingSpeech,
+      speaking: this._speaking,
+      micLevel: this.micLevel,
+      echoFloor: this._echoFloor,
+      guardUntil: this._speechGuardUntil,
+      now: performance.now(),
+    });
   }
 
   onSpeech(e) {
@@ -345,19 +396,22 @@ class AtlasLogic extends DCLogic {
     }
     const heard = (final || interim).trim();
     if (!heard) return;
-    // ROOT-CAUSE FIX: without this guard, any recognition result while Atlas is speaking was
-    // treated as a genuine user interruption. echoCancellation (added above) reduces but never
-    // guarantees the mic won't pick up Atlas's own TTS audio — so if the heard text is (close
-    // to) a substring of what Atlas is CURRENTLY saying, it's an echo of Atlas's own voice, not
-    // a real interruption: ignore it instead of cancelling the in-progress reply and restarting
-    // an almost-identical turn (the "cuts off mid-sentence and repeats" loop).
-    if (this._speaking) {
-      const said = (this.refs.voiceText && this.refs.voiceText.textContent || '').toLowerCase();
-      const h = heard.toLowerCase().trim();
-      if (h.length < 12 && said.indexOf(h) >= 0) return;   // short fragment already present in Atlas's own caption — echo
+
+    const verdict = this._isSelfEcho(heard);
+    if (verdict.echo) {
+      log.info('voice.self_echo_rejected', {
+        chars: heard.length, reason: verdict.reason,
+        overlap: Number(verdict.overlap.toFixed(2)),
+        micLevel: Number((this.micLevel || 0).toFixed(3)),
+      });
+      return;
     }
-    // Barge-in / wake: any speech stops Atlas and begins listening immediately
-    if (this._speaking || this.PHASES[this.phaseIdx].name !== 'Listening') this.bargeIn();
+
+    // Barge-in / wake: genuine speech stops Atlas and begins listening immediately
+    if (this._speaking || this.PHASES[this.phaseIdx].name !== 'Listening') {
+      if (this._speaking) log.info('voice.barge_in', { micLevel: Number((this.micLevel || 0).toFixed(3)) });
+      this.bargeIn();
+    }
     this.liveTranscript = heard;
     if (final) { log.info('stage.voice_detected', { chars: heard.length }); this.endOfTurn(final.trim()); }
   }
@@ -448,6 +502,7 @@ class AtlasLogic extends DCLogic {
     this._armResponseWatchdog(turn);
     this._reqBuf = ''; this._reqSentences = []; this._reqDone = false; this._reqFallback = plan.atlas;
     this._speechReady = false;
+    this._speechOpened = false;   // one speech channel per turn; see openSpeechChannel()
     if (!this.engine) return;
     log.info('perf.provider_request_start', {});
     // Wait for the specialist panel (each engaged executive's own skill-driven call) so
@@ -499,9 +554,40 @@ class AtlasLogic extends DCLogic {
     });
   }
 
-  // Flushes any sentences already buffered by beginAtlasRequest into the speech queue —
-  // a no-op until speakAtlas() has marked the turn ready to speak.
+  // AUDIO FIRST: opens the speech channel the instant a coherent sentence exists,
+  // instead of waiting for the phase machine to reach Response.
+  //
+  // Previously speech was gated behind the animation: endOfTurn armed a 350ms timer to
+  // Understanding (2.6s) → Collaborating (6.0s) → Validation (2.4s) → Response, and only
+  // on entering Response did speakAtlas() set _speechReady. Tokens arrived in ~1.2s and
+  // then sat buffered for the remaining ~10s. Atlas finished thinking long before it was
+  // allowed to speak — 11,350ms of fixed animation in front of every reply.
+  //
+  // Now the visuals follow the conversation: speech starts, and the phase machine is
+  // pushed to Response so the interface catches up to what Atlas is already doing. Every
+  // visual state still occurs in the same order; their durations compress to how long the
+  // work actually took. Idempotent — the Response phase also calls speakAtlas(), and
+  // whichever happens first wins.
+  openSpeechChannel() {
+    if (this._speechOpened || !this.engine) return;
+    this._speechOpened = true;
+    const turn = this._turnId;
+    this.atlasResonance();
+    const advance = () => { if (this.PHASES[this.phaseIdx].name === 'Response') this.setPhase(6); };
+    log.info('stage.speech_started', { turn, audioFirst: true });
+    if (this._turnStart) log.info('perf.speech_channel_open', { ms: Math.round(performance.now() - this._turnStart) });
+    this.beginSpeechStream(this.engine.atlasVoice(), advance, turn);
+    this._speechReady = true;
+    // Visuals catch up to the audio rather than gating it. Not a jump-cut: the phases
+    // between here and Response have already been entered and rendered, just briefly.
+    if (this.PHASES[this.phaseIdx].name !== 'Response') this.setPhase(5);
+  }
+
+  // Flushes any sentences already buffered by beginAtlasRequest into the speech queue.
+  // Opens the speech channel on demand, so the first complete sentence is spoken as soon
+  // as it exists rather than when an animation says it may be.
   _drainReqSentences() {
+    if (!this._speechReady && (this._reqSentences.length || this._reqDone)) this.openSpeechChannel();
     if (!this._speechReady) return;
     while (this._reqSentences.length) this.pushSpeechSentence(this._reqSentences.shift());
     if (this._reqDone) {
@@ -521,12 +607,13 @@ class AtlasLogic extends DCLogic {
   // AtlasSpeech (see src/voice/AtlasSpeech.js); AtlasOS owns only its own turn/state bookkeeping.
   speak(text, style, onDone) {
     this._speaking = true;
+    this._pendingSpeech = text;
     this.engine.voiceStarted({ text: text.slice(0, 80) });
     if (this._liveRegion) this._liveRegion.textContent = '';   // reset so SR re-announces the new reply
     const tx = this.refs.voiceText;
     AtlasSpeech.speak(text, style, {
       onCaption: (shown) => { if (tx) tx.textContent = shown; if (this._liveRegion) this._liveRegion.textContent = shown; },
-      onDone: () => { this._speaking = false; if (onDone) onDone(); },
+      onDone: () => { this._speaking = false; this._armEchoGuard(); if (onDone) onDone(); },
     });
   }
 
@@ -534,8 +621,10 @@ class AtlasLogic extends DCLogic {
     const plan = this.plan; if (!plan) return;
     const advance = () => { if (this.PHASES[this.phaseIdx].name === 'Response') this.setPhase(6); };  // → Settling
     const fallback = plan.atlas;
-    this.atlasResonance();
-    if (!this.engine) { this.speak(fallback, { rate: 1.06, pitch: 0.8 }, advance); return; }
+    // The earcon fires in openSpeechChannel() so it plays at the moment Atlas actually
+    // starts speaking, whichever path got there. Firing it here too would double it on
+    // every turn that reached Response the normal way.
+    if (!this.engine) { this.atlasResonance(); this.speak(fallback, { rate: 1.06, pitch: 0.8 }, advance); return; }
 
     // ROOT-CAUSE FIX: this used to start a SECOND, fully redundant AtlasLLM.stream()
     // call here (paying for two LLM requests per turn) while _speechReady — the flag
@@ -544,11 +633,12 @@ class AtlasLogic extends DCLogic {
     // silently discarded. Reuse the SAME turn/request instead: open the speech channel
     // and flush whatever has already arrived; beginAtlasRequest's flushReq() keeps
     // pushing the rest of the tokens into this same speech stream as they arrive.
-    const style = this.engine.atlasVoice();
-    const turn = this._turnId;
-    log.info('stage.speech_started', { turn });
-    this.beginSpeechStream(style, advance, turn);
-    this._speechReady = true;
+    // Audio-first: the channel is normally already open by the time the Response phase
+    // arrives, because _drainReqSentences() opens it as soon as a sentence exists.
+    // openSpeechChannel() is idempotent, so this is now a safety net for the paths that
+    // reach Response without any tokens (no engine, empty stream) rather than the
+    // primary trigger it used to be.
+    this.openSpeechChannel();
     this._drainReqSentences();
   }
 
@@ -558,6 +648,7 @@ class AtlasLogic extends DCLogic {
   // is its own business logic (whether anything was actually spoken, total-time perf marks).
   beginSpeechStream(style, onDone, turn) {
     this._speaking = true;
+    this._pendingSpeech = '';
     this.engine.voiceStarted({ turn });
     this._streamOnDone = onDone;
     this._streamTurn = turn;
@@ -575,6 +666,9 @@ class AtlasLogic extends DCLogic {
   pushSpeechSentence(sentence) {
     if (!sentence) return;
     this._streamSpokeAny = true;
+    // Echo comparison target. The rendered caption cannot be used for this: it is updated
+    // per word by onboundary, so it races the audio it describes.
+    this._pendingSpeech += ' ' + sentence;
     AtlasSpeech.pushSentence(sentence);
   }
   // BUG FIX: these two methods used to be defined TWICE each in this class. JS silently
@@ -592,12 +686,20 @@ class AtlasLogic extends DCLogic {
     if (this._streamDone || turn !== this._turnId) return;
     this._streamDone = true;
     this._speaking = false;
+    this._armEchoGuard();
     if (this._watchdogT) { clearTimeout(this._watchdogT); this._watchdogT = null; }
     this.engine.voiceFinished({ turn });
     this.engine.responseFinished({ turn });
     if (this._turnStart) log.info('stage.speech_finished', { turn, totalMs: Math.round(performance.now() - this._turnStart) });
     const cb = this._streamOnDone; this._streamOnDone = null;
     if (cb) cb();
+  }
+
+  // Room reverb and the recognizer's own buffering keep producing transcripts of Atlas's
+  // last words for a short while after the audio stops. Text overlap still guards this
+  // window; the flag just keeps _isSelfEcho active once _speaking has gone false.
+  _armEchoGuard() {
+    this._speechGuardUntil = performance.now() + 700;
   }
 
   // Watchdog: the network/LLM layer now has its own hard timeouts (BackendProvider), but
