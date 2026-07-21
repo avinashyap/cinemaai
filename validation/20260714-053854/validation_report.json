@@ -1,0 +1,100 @@
+{
+  "summary": {
+    "overall_pass": false,
+    "briefs_run": 1,
+    "briefs_passed": 0,
+    "briefs_failed": 1,
+    "started_at": "2026-07-14T04:38:54+00:00",
+    "ended_at": "2026-07-14T05:38:54"
+  },
+  "config": {
+    "reasoning_provider": "anthropic",
+    "search_provider": "none",
+    "models": {
+      "research_plan": "MEDIUM",
+      "research_assess": "MEDIUM",
+      "research": "MEDIUM",
+      "strategy": "LARGE",
+      "creative": "LARGE",
+      "critique": "LARGE",
+      "story": "LARGE",
+      "image_director": "MEDIUM",
+      "visual_qa": "MEDIUM"
+    },
+    "temperatures": {
+      "default": 0.7,
+      "research_plan": 0.4,
+      "research_assess": 0.2,
+      "research": 0.3,
+      "strategy": 0.6,
+      "creative": 0.9,
+      "critique": 0.2
+    },
+    "thresholds": {
+      "critique_pass": "pass_with_notes",
+      "critique_min_mean_score": 6.0,
+      "critique_min_any_score": 4,
+      "min_agent_confidence": 0.0,
+      "min_dossier_confidence": 0.0,
+      "min_storyboard_shots": 8,
+      "min_competitors": 2,
+      "min_emotional_opportunities": 1,
+      "ekg_points": 10,
+      "ekg_peak_window": [
+        0.7,
+        0.9
+      ],
+      "qa_min_pass_ratio": 1.0
+    },
+    "iteration_limits": {
+      "critique_revisions": 2,
+      "same_tier_retries": 1,
+      "qa_regenerations": 2,
+      "story_revisions": 2
+    },
+    "research_max_rounds": 2
+  },
+  "cost": {
+    "total_gbp": 0.0,
+    "mean_per_brief_gbp": 0.0,
+    "by_agent_gbp": {},
+    "mean_latency_s": 0.0,
+    "total_tokens": 0
+  },
+  "research": {},
+  "critique": {},
+  "agent_performance": {},
+  "recommendations": [
+    "HALT \u2014 01_fintech: invalid brief: [Errno 2] No such file or directory: 'examples\\\\live\\\\01_fintech.yaml'"
+  ],
+  "results": [
+    {
+      "brief_file": "01_fintech.yaml",
+      "project": "01_fintech",
+      "run_id": "\u2014",
+      "status": "error",
+      "run_dir": "",
+      "duration_s": 0.0,
+      "cost_gbp": 0.0,
+      "tokens_in": 0,
+      "tokens_out": 0,
+      "failure_reason": "invalid brief: [Errno 2] No such file or directory: 'examples\\\\live\\\\01_fintech.yaml'",
+      "dossier_confidence": null,
+      "search_enabled": false,
+      "search_queries": 0,
+      "search_cache_hits": 0,
+      "credible_sources": 0,
+      "open_questions": 0,
+      "positioning": "",
+      "concept": "",
+      "revisions_required": 0,
+      "critique_recommendation": "",
+      "critique_scores": {},
+      "critique_mean": null,
+      "critique_findings": [],
+      "prompt_versions": {},
+      "knowledge_versions": {},
+      "agents": {}
+    }
+  ]
+}

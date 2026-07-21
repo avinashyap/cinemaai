@@ -42,6 +42,20 @@ class ResearchAgent(Agent):
         return violations
 
 
+class ResearchFormatterAgent(Agent):
+    """FORMAT call: transcribes research prose into the ResearchDossier contract.
+
+    Deliberately dumb. It does no research, forms no judgement and drops no
+    content — it converts already-written prose into JSON. Because it is not
+    reasoning, it can run cold (temp 0.0) on a TINY model, and because it is not
+    reasoning, its whole token budget goes to the object rather than being spent
+    thinking on the way there. This is the single biggest reliability win in
+    M3.1: the call that can fail validation no longer has to think.
+    """
+    name = "research_format"
+    payload_model = ResearchDossier
+
+
 class ResearchPlannerAgent(Agent):
     """PLAN call: the agent designs its own search strategy (Improvement 3)."""
     name = "research_plan"
@@ -76,6 +90,7 @@ ROSTER: dict[str, type[Agent]] = {
     "research_plan": ResearchPlannerAgent,
     "research_assess": ResearchAssessorAgent,
     "research": ResearchAgent,
+    "research_format": ResearchFormatterAgent,
     "strategy": StrategyAgent,
     "creative": CreativeAgent,
     "critique": CritiqueAgent,
@@ -84,5 +99,6 @@ ROSTER: dict[str, type[Agent]] = {
 M2_ROSTER = ROSTER  # backwards-compatible alias
 
 __all__ = ["Agent", "AgentExecutionError", "ResearchAgent",
+           "ResearchFormatterAgent",
            "ResearchPlannerAgent", "ResearchAssessorAgent", "StrategyAgent",
            "CreativeAgent", "CritiqueAgent", "ROSTER", "M2_ROSTER"]

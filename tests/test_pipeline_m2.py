@@ -44,9 +44,13 @@ def test_execution_trace_is_complete_and_persisted(make_pipeline, client_brief):
     assert trace.status == "completed"
     agents = [step.agent for step in trace.agent_steps]
     # adaptive research adds the plan call; offline runs skip assess (no search).
+    # M3.1: research synthesis is two stages -- 'research_reason' (prose, does the
+    # thinking) then 'research_format' (transcribes it into the contract). Both
+    # appear in the trace because both are real model calls that cost real money;
+    # collapsing them into one step would hide a call from the audit trail.
     # Under M3.1 fixtures the concept clears the bar first time: no revision.
-    assert agents == ["research_plan", "research", "strategy",
-                      "creative", "critique"]
+    assert agents == ["research_plan", "research_reason", "research_format",
+                      "strategy", "creative", "critique"]
     for step in trace.agent_steps:
         assert step.model and step.prompt_version and step.prompt_hash
         assert step.duration_ms > 0
@@ -64,7 +68,7 @@ def test_execution_trace_is_complete_and_persisted(make_pipeline, client_brief):
     assert [s.status.value for s in creative_steps] == ["approved"]
 
     persisted = json.loads(Path(result.artifacts["trace"]).read_text(encoding="utf-8"))
-    assert persisted["totals"]["agent_steps"] == 5
+    assert persisted["totals"]["agent_steps"] == 6   # research synthesis is two stages
     assert Path(result.artifacts["trace_md"]).read_text(encoding="utf-8").startswith("# Execution Trace")
 
 
@@ -73,17 +77,28 @@ def test_agent_metrics_and_cost_ledger_are_produced(make_pipeline, client_brief)
     result = pipeline.run(client_brief)
 
     metrics = json.loads(Path(result.artifacts["metrics"]).read_text(encoding="utf-8"))
-    assert set(metrics) == {"research_plan", "research", "strategy",
-                            "creative", "critique"}
+    # M3.1: research is metered as two stages so the cost of reasoning and the
+    # cost of formatting stay separately visible -- the formatter runs on TINY
+    # and should be nearly free, which is only checkable if it is its own line.
+    assert set(metrics) == {"research_plan", "research_reason", "research_format",
+                            "strategy", "creative", "critique"}
     assert metrics["creative"]["executions"] == 1
     assert metrics["creative"]["rejections"] == 0
     assert metrics["creative"]["success_rate"] == 1.0
-    assert metrics["research"]["json_validation_rate"] == 1.0
+    # M3.1: the FORMAT stage is the only research call that emits JSON, so it is
+    # the one whose validation rate is meaningful. The REASON stage emits prose
+    # and cannot fail validation -- which is precisely the point of the split.
+    assert metrics["research_format"]["json_validation_rate"] == 1.0
 
     costs = json.loads(Path(result.artifacts["costs"]).read_text(encoding="utf-8"))
-    assert costs["calls"] == 5          # plan + research + strategy + creative + critique
+    # plan + research_reason + research_format + strategy + creative + critique
+    assert costs["calls"] == 6
     assert costs["total_gbp"] > 0
-    assert set(costs["by_agent"]) == {"research_plan", "research", "strategy",
+    # Research bills as two lines. Keeping them separate is deliberate: the
+    # formatter runs on TINY and should be near-free, and that is only verifiable
+    # if its cost is not folded into the reasoning call's.
+    assert set(costs["by_agent"]) == {"research_plan", "research_reason",
+                                      "research_format", "strategy",
                                       "creative", "critique"}
     # trace totals are a rounded projection; the ledger is the authority on cost
     assert result.trace.total_cost_gbp == pytest.approx(costs["total_gbp"], abs=1e-5)

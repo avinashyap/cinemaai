@@ -78,7 +78,13 @@ def build_providers(config: Config, *, run_dir: Path,
     if reasoning_name == "mock":
         reasoning: ReasoningProvider = MockReasoningProvider(mock_fixtures or {})
     elif reasoning_name in REASONING_REGISTRY:
-        reasoning = REASONING_REGISTRY[reasoning_name]()
+        # Timeout was never passed here, so every run silently used the
+        # provider's 180s default -- invisible in config and untunable. A large
+        # dossier on a MEDIUM model can legitimately run past that, and the
+        # resulting httpx.ReadTimeout surfaced as a generic "provider error"
+        # that burned a retry. Make it explicit and configurable.
+        reasoning = REASONING_REGISTRY[reasoning_name](
+            timeout_s=float(config.get("models.request_timeout_s", 300.0)))
     else:
         raise UnknownProviderError(
             f"providers.reasoning='{reasoning_name}' not registered "

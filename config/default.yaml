@@ -39,6 +39,17 @@ search:
 research:
   max_rounds: 2              # plan -> search -> assess -> re-search cycles
 
+  # Two-stage synthesis (M3.1). The single-call Research Agent had to reason AND
+  # serialise a 6-model nested contract in one budget; it spent its tokens
+  # thinking (correctly) and ran out of room mid-object, so the JSON was invalid
+  # because it was UNFINISHED, not because it was malformed. Splitting the call
+  # separates the two jobs:
+  #   stage 1  REASON     MEDIUM, temp 0.3, prose only -- nothing to validate
+  #   stage 2  FORMAT     TINY,   temp 0.0, JSON only  -- nothing to think about
+  # Creative quality is preserved because stage 1 runs the existing research
+  # prompt unchanged. Set false to fall back to the original single call.
+  two_stage_synthesis: true
+
 # --------------------------------------------------------------- knowledge
 # Versioned reference documents. Single source of truth for standards.
 # Updating a standard = drop in a new vX.Y.md. No agent code changes.
@@ -50,6 +61,13 @@ knowledge:
 
 # ------------------------------------------------------------------- models
 models:
+  # Wall-clock ceiling for a single reasoning call. Previously unset, which meant
+  # the provider's hardcoded 180s applied to every agent invisibly. Research
+  # synthesis emits the largest payload in the system and is the one call that
+  # can legitimately need longer -- a read timeout here was being misread as a
+  # flaky provider and retried, doubling the wait before the step failed anyway.
+  request_timeout_s: 300.0
+
   tiers:
     TINY: "claude-haiku-4-5"
     MEDIUM: "claude-sonnet-4-6"
@@ -91,6 +109,7 @@ models:
     research_plan: MEDIUM
     research_assess: MEDIUM
     research: MEDIUM
+    research_format: TINY    # transcription only -- no judgement, no research
     strategy: LARGE
     creative: LARGE
     critique: LARGE
@@ -102,12 +121,27 @@ models:
     research_plan: 0.4       # planning needs some divergence in query design
     research_assess: 0.2     # credibility judgement should be consistent
     research: 0.3            # research should be sober
+    research_format: 0.0     # transcription must be deterministic, never creative
     strategy: 0.6
     creative: 0.9            # creative should reach
     critique: 0.2            # critique should be consistent
   # Requested output cap. Clamped down to the model's real ceiling by the
   # provider, so a model with a lower limit can never 400 on this.
   max_output_tokens: 8192
+
+  # Per-agent output ceilings. A single global cap is a false economy: the
+  # Research Dossier is by far the largest contract in the system (6 nested
+  # models, 3 unbounded lists), and research/v2.0 deliberately asks for MORE
+  # of it -- more opportunities, each anchored to artefacts and verbatims.
+  # At 8192 the dossier was being cut off mid-object, which is not a formatting
+  # failure but a truncation failure: the JSON was invalid because it was
+  # unfinished. Raising this is what actually fixes "invalid JSON" for research.
+  # These are ceilings, not targets -- an agent still emits only what it needs.
+  max_output_tokens_per_agent:
+    research: 32000          # the dossier: largest artifact in the pipeline
+    research_plan: 8192
+    research_assess: 8192
+    research_format: 32000   # transcription stage: must fit the whole dossier
 
 # ------------------------------------------------------------------ prompts
 prompts:
@@ -117,6 +151,7 @@ prompts:
     research_plan: null
     research_assess: null
     research: null
+    research_format: null
     strategy: null
     creative: null
     critique: null
@@ -126,6 +161,13 @@ iteration_limits:
   critique_revisions: 3      # raised with the 8.0 bar: harder gate needs more
                              # attempts before halting for human review
   same_tier_retries: 1       # retries on invalid JSON before failing the step
+  # Per-agent override. Research emits the largest payload in the system and so
+  # has the most ways to fail on the way out; a single retry gave it two shots
+  # at a wall it was always going to hit. With truncation now salvaged rather
+  # than retried, these retries are spent on real contract violations only.
+  retries_per_agent:
+    research: 3
+    research_format: 2
   qa_regenerations: 2        # M4
   story_revisions: 2         # M3
 

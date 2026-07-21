@@ -19,9 +19,10 @@ from pydantic import BaseModel
 from ..agents.adaptive_research import AdaptiveResearch, ResearchOutcome
 from ..agents.base import AgentExecutionError
 from ..agents.research_service import ResearchService
+from ..agents.research_synthesis import ResearchSynthesis
 from ..agents.roster import (CreativeAgent, CritiqueAgent, ResearchAgent,
-                             ResearchAssessorAgent, ResearchPlannerAgent,
-                             StrategyAgent)
+                             ResearchAssessorAgent, ResearchFormatterAgent,
+                             ResearchPlannerAgent, StrategyAgent)
 from ..contracts import payloads as P
 from ..contracts.brief import ClientBrief
 from ..contracts.concept import ApprovedConcept
@@ -60,6 +61,7 @@ class M2Pipeline:
         "brief": "artifacts/00_client_brief.json",
         "research_plan": "artifacts/01a_research_plan.json",
         "research_assessment": "artifacts/01b_research_assessment.json",
+        "research_notes": "artifacts/01c_research_notes.md",
         "research": "artifacts/01_research_dossier.json",
         "strategy": "artifacts/02_marketing_strategy.json",
         "creative": "artifacts/03_creative_concept.json",
@@ -99,6 +101,10 @@ class M2Pipeline:
         planner_agent = ResearchPlannerAgent(**deps)
         assessor_agent = ResearchAssessorAgent(**deps)
         research_agent = ResearchAgent(**deps)
+        formatter_agent = ResearchFormatterAgent(**deps)
+        self._synthesis = ResearchSynthesis(
+            config=config, researcher=research_agent,
+            formatter=formatter_agent)
         strategy_agent = StrategyAgent(**deps)
         creative_agent = CreativeAgent(**deps)
         critique_agent = CritiqueAgent(**deps)
@@ -192,13 +198,41 @@ class M2Pipeline:
                          s.model_dump()
                          for a in outcome.assessments for s in a.sources],
                      "open_gaps": outcome.open_gaps,
-                     "research_stopped_because": outcome.stopped_because},
+                     "research_stopped_because": outcome.stopped_because,
+                     # The formatter needs this to enforce the citation rule
+                     # without re-deriving it from the evidence pack.
+                     "allowed_urls": sorted(outcome.evidence.allowed_urls)},
             gate="research_gate",
             required="ResearchDossier JSON")
 
-        dossier, step = agent.run(brief)
-        assert isinstance(dossier, ResearchDossier)
-        self._record_prompt(step)
+        # Two-stage synthesis: reason in prose (stage 1), transcribe to the
+        # contract (stage 2). Falls back to a single call when
+        # research.two_stage_synthesis is false.
+        self._emit("research", "synthesis", "reasoning")
+        synthesis = self._synthesis.run(brief, project)
+        dossier = synthesis.dossier
+        for s in synthesis.steps:
+            self._record_prompt(s)
+        step = synthesis.steps[-1]
+
+        if len(synthesis.steps) > 1:
+            # The reasoning stage is a real, billed model call and must be as
+            # auditable as any other step. It emits prose rather than a payload,
+            # so it has no parsed `confidence` of its own and nothing that
+            # `_persist_step_artifact` (which expects a BaseModel) can write.
+            # Persist the notes as text and link them, and carry the dossier's
+            # confidence back onto the step that actually determined it -- the
+            # formatter only transcribed that number, it did not decide it.
+            reason_step = synthesis.steps[0]
+            notes_key = self.STAGE_ARTIFACTS["research_notes"]
+            locator = self._providers.storage.write_text(
+                notes_key, synthesis.notes)
+            reason_step.output_artifact = notes_key
+            self._artifacts["research_notes"] = locator
+            reason_step.confidence = dossier.confidence
+            self._emit("research", "synthesis",
+                       f"prose {len(synthesis.notes)} chars -> contract "
+                       f"({'salvaged' if step.truncated else 'clean'})")
 
         violations = agent.validate_citations(
             dossier, outcome.evidence.allowed_urls)
@@ -419,7 +453,14 @@ class M2Pipeline:
                      constraints=constraints or Constraints())
 
     def _record_prompt(self, step: AgentStep) -> None:
-        self._prompt_versions[step.agent] = step.prompt_version
+        # The two-stage research synthesis splits one agent across two trace
+        # steps ('research_reason' + 'research_format'). The dossier's prompt
+        # lineage is the REASONING prompt -- that is the one that decides what
+        # the dossier says; the formatter only transcribes it. So the reasoning
+        # step is recorded under the canonical 'research' key, keeping the
+        # dossier's provenance auditable and stable across this refactor.
+        agent = "research" if step.agent == "research_reason" else step.agent
+        self._prompt_versions[agent] = step.prompt_version
 
     def _persist(self, stage: str, payload: BaseModel) -> None:
         key = self.STAGE_ARTIFACTS[stage]

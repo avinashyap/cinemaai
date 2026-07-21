@@ -1,0 +1,198 @@
+{
+  "summary": {
+    "overall_pass": false,
+    "briefs_run": 1,
+    "briefs_passed": 0,
+    "briefs_failed": 1,
+    "started_at": "2026-07-14T04:41:06+00:00",
+    "ended_at": "2026-07-14T05:44:25"
+  },
+  "config": {
+    "reasoning_provider": "anthropic",
+    "search_provider": "none",
+    "models": {
+      "research_plan": "MEDIUM",
+      "research_assess": "MEDIUM",
+      "research": "MEDIUM",
+      "strategy": "LARGE",
+      "creative": "LARGE",
+      "critique": "LARGE",
+      "story": "LARGE",
+      "image_director": "MEDIUM",
+      "visual_qa": "MEDIUM"
+    },
+    "temperatures": {
+      "default": 0.7,
+      "research_plan": 0.4,
+      "research_assess": 0.2,
+      "research": 0.3,
+      "strategy": 0.6,
+      "creative": 0.9,
+      "critique": 0.2
+    },
+    "thresholds": {
+      "critique_pass": "pass_with_notes",
+      "critique_min_mean_score": 6.0,
+      "critique_min_any_score": 4,
+      "min_agent_confidence": 0.0,
+      "min_dossier_confidence": 0.0,
+      "min_storyboard_shots": 8,
+      "min_competitors": 2,
+      "min_emotional_opportunities": 1,
+      "ekg_points": 10,
+      "ekg_peak_window": [
+        0.7,
+        0.9
+      ],
+      "qa_min_pass_ratio": 1.0
+    },
+    "iteration_limits": {
+      "critique_revisions": 2,
+      "same_tier_retries": 1,
+      "qa_regenerations": 2,
+      "story_revisions": 2
+    },
+    "research_max_rounds": 2
+  },
+  "cost": {
+    "total_gbp": 0.1283,
+    "mean_per_brief_gbp": 0.1283,
+    "by_agent_gbp": {
+      "research": 0.102225,
+      "research_plan": 0.026075,
+      "strategy": 0.0
+    },
+    "mean_latency_s": 0.0,
+    "total_tokens": 16703
+  },
+  "research": {},
+  "critique": {},
+  "agent_performance": {
+    "research_plan": {
+      "executions": 1,
+      "rejections": 0,
+      "failures": 0,
+      "retries": 0,
+      "json_invalid": 0,
+      "cost_gbp": 0.026075,
+      "mean_latency_ms": 38445.7,
+      "mean_confidence": 0.62,
+      "retry_rate": 0.0
+    },
+    "research": {
+      "executions": 1,
+      "rejections": 0,
+      "failures": 0,
+      "retries": 0,
+      "json_invalid": 0,
+      "cost_gbp": 0.102225,
+      "mean_latency_ms": 159447.9,
+      "mean_confidence": 0.38,
+      "retry_rate": 0.0
+    },
+    "strategy": {
+      "executions": 1,
+      "rejections": 0,
+      "failures": 1,
+      "retries": 1,
+      "json_invalid": 1,
+      "cost_gbp": 0.0,
+      "mean_latency_ms": 1272.3,
+      "mean_confidence": null,
+      "retry_rate": 1.0
+    }
+  },
+  "recommendations": [
+    "'strategy' returned invalid JSON 1 time(s) (retry rate 1.0). Tighten the output instruction in strategy/vX.Y.md or lower its temperature.",
+    "'strategy' FAILED 1 time(s) \u2014 it could not produce a valid output within its retry budget. This is the highest-priority prompt fix.",
+    "HALT \u2014 Ledgerline Series B Launch: strategy: no contract-valid output after 2 attempts \u2014 Client error '400 Bad Request' for url 'https://api.anthropic.com/v1/messages'\nFor more information check:"
+  ],
+  "results": [
+    {
+      "brief_file": "01_fintech_series_b.yaml",
+      "project": "Ledgerline Series B Launch",
+      "run_id": "ledgerline-series-b-launch-1784004066",
+      "status": "halted",
+      "run_dir": "validation\\20260714-054106\\runs\\ledgerline-series-b-launch-1784004066",
+      "duration_s": 199.2,
+      "cost_gbp": 0.1283,
+      "tokens_in": 7345,
+      "tokens_out": 9358,
+      "failure_reason": "strategy: no contract-valid output after 2 attempts \u2014 Client error '400 Bad Request' for url 'https://api.anthropic.com/v1/messages'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/400",
+      "dossier_confidence": 0.38,
+      "search_enabled": false,
+      "search_queries": 0,
+      "search_cache_hits": 0,
+      "credible_sources": 0,
+      "open_questions": 9,
+      "positioning": "",
+      "concept": "",
+      "revisions_required": 0,
+      "critique_recommendation": "",
+      "critique_scores": {},
+      "critique_mean": null,
+      "critique_findings": [],
+      "prompt_versions": {},
+      "knowledge_versions": {
+        "creative_standards": "v1.0",
+        "production_standards": "v1.0"
+      },
+      "agents": {
+        "research_plan": {
+          "agent": "research_plan",
+          "executions": 1,
+          "successes": 1,
+          "failures": 0,
+          "rejections": 0,
+          "total_retries": 0,
+          "json_valid_count": 1,
+          "human_approved_count": 0,
+          "total_tokens_in": 1952,
+          "total_tokens_out": 1810,
+          "total_cost_gbp": 0.026075,
+          "total_duration_ms": 38445.65290003084,
+          "mean_confidence": 0.62,
+          "mean_duration_ms": 38445.7,
+          "success_rate": 1.0,
+          "json_validation_rate": 1.0
+        },
+        "research": {
+          "agent": "research",
+          "executions": 1,
+          "successes": 1,
+          "failures": 0,
+          "rejections": 0,
+          "total_retries": 0,
+          "json_valid_count": 1,
+          "human_approved_count": 0,
+          "total_tokens_in": 5393,
+          "total_tokens_out": 7548,
+          "total_cost_gbp": 0.102225,
+          "total_duration_ms": 159447.8678999003,
+          "mean_confidence": 0.38,
+          "mean_duration_ms": 159447.9,
+          "success_rate": 1.0,
+          "json_validation_rate": 1.0
+        },
+        "strategy": {
+          "agent": "strategy",
+          "executions": 1,
+          "successes": 0,
+          "failures": 1,
+          "rejections": 0,
+          "total_retries": 1,
+          "json_valid_count": 0,
+          "human_approved_count": 0,
+          "total_tokens_in": 0,
+          "total_tokens_out": 0,
+          "total_cost_gbp": 0.0,
+          "total_duration_ms": 1272.316800081171,
+          "mean_confidence": null,
+          "mean_duration_ms": 1272.3,
+          "success_rate": 0.0,
+          "json_validation_rate": 0.0
+        }
+      }
+    }
+  ]
+}

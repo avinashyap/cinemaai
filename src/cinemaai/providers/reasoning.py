@@ -184,6 +184,13 @@ class MockReasoningProvider(ReasoningProvider):
                               "max_tokens": min(max_tokens,
                                                 capabilities.max_output_tokens)})
         queue = self._fixtures.get(agent)
+        if not queue and agent == "research_format":
+            # Two-stage research synthesis: the FORMAT stage emits the same
+            # ResearchDossier the single-call agent used to emit. Rather than
+            # duplicating every dossier fixture under a second key, fall back to
+            # the 'research' fixture so existing scenarios keep working and any
+            # new one stays correct by construction.
+            queue = self._fixtures.get("research")
         if not queue:
             raise KeyError(f"MockReasoningProvider: no fixture for agent '{agent}'")
         payload = queue.pop(0) if len(queue) > 1 else queue[0]

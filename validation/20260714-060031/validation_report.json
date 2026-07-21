@@ -1,0 +1,329 @@
+{
+  "summary": {
+    "overall_pass": true,
+    "briefs_run": 1,
+    "briefs_passed": 1,
+    "briefs_failed": 0,
+    "started_at": "2026-07-14T05:00:31+00:00",
+    "ended_at": "2026-07-14T06:06:00"
+  },
+  "config": {
+    "reasoning_provider": "anthropic",
+    "search_provider": "none",
+    "models": {
+      "research_plan": "MEDIUM",
+      "research_assess": "MEDIUM",
+      "research": "MEDIUM",
+      "strategy": "LARGE",
+      "creative": "LARGE",
+      "critique": "LARGE",
+      "story": "LARGE",
+      "image_director": "MEDIUM",
+      "visual_qa": "MEDIUM"
+    },
+    "temperatures": {
+      "default": 0.7,
+      "research_plan": 0.4,
+      "research_assess": 0.2,
+      "research": 0.3,
+      "strategy": 0.6,
+      "creative": 0.9,
+      "critique": 0.2
+    },
+    "thresholds": {
+      "critique_pass": "pass_with_notes",
+      "critique_min_mean_score": 6.0,
+      "critique_min_any_score": 4,
+      "min_agent_confidence": 0.0,
+      "min_dossier_confidence": 0.0,
+      "min_storyboard_shots": 8,
+      "min_competitors": 2,
+      "min_emotional_opportunities": 1,
+      "ekg_points": 10,
+      "ekg_peak_window": [
+        0.7,
+        0.9
+      ],
+      "qa_min_pass_ratio": 1.0
+    },
+    "iteration_limits": {
+      "critique_revisions": 2,
+      "same_tier_retries": 1,
+      "qa_regenerations": 2,
+      "story_revisions": 2
+    },
+    "research_max_rounds": 2
+  },
+  "cost": {
+    "total_gbp": 0.4044,
+    "mean_per_brief_gbp": 0.4044,
+    "by_agent_gbp": {
+      "strategy": 0.109415,
+      "creative": 0.10667,
+      "research": 0.092887,
+      "critique": 0.070464,
+      "research_plan": 0.024994
+    },
+    "mean_latency_s": 329.2,
+    "total_tokens": 50655
+  },
+  "research": {
+    "mean_dossier_confidence": 0.42,
+    "search_enabled_runs": 0,
+    "total_search_queries": 0,
+    "total_cache_hits": 0,
+    "mean_credible_sources": 0,
+    "mean_open_questions": 7
+  },
+  "critique": {
+    "mean_score": 6.89,
+    "first_pass_approval_rate": 1.0,
+    "mean_revisions": 0,
+    "recommendations": {
+      "pass": 0,
+      "pass_with_notes": 1,
+      "fail": 0
+    },
+    "dimension_means": {
+      "brand_alignment": 8,
+      "clarity": 6,
+      "differentiation": 7,
+      "emotional_impact": 7,
+      "execution_risk": 6,
+      "memorability": 6,
+      "originality": 7,
+      "story_strength": 7,
+      "strategic_accuracy": 8
+    }
+  },
+  "agent_performance": {
+    "research_plan": {
+      "executions": 1,
+      "rejections": 0,
+      "failures": 0,
+      "retries": 0,
+      "json_invalid": 0,
+      "cost_gbp": 0.024994,
+      "mean_latency_ms": 36141.9,
+      "mean_confidence": 0.62,
+      "retry_rate": 0.0
+    },
+    "research": {
+      "executions": 1,
+      "rejections": 0,
+      "failures": 0,
+      "retries": 0,
+      "json_invalid": 0,
+      "cost_gbp": 0.092887,
+      "mean_latency_ms": 142283.4,
+      "mean_confidence": 0.42,
+      "retry_rate": 0.0
+    },
+    "strategy": {
+      "executions": 1,
+      "rejections": 0,
+      "failures": 0,
+      "retries": 0,
+      "json_invalid": 0,
+      "cost_gbp": 0.109415,
+      "mean_latency_ms": 44235.0,
+      "mean_confidence": 0.4,
+      "retry_rate": 0.0
+    },
+    "creative": {
+      "executions": 1,
+      "rejections": 0,
+      "failures": 0,
+      "retries": 0,
+      "json_invalid": 0,
+      "cost_gbp": 0.10667,
+      "mean_latency_ms": 74327.3,
+      "mean_confidence": 0.79,
+      "retry_rate": 0.0
+    },
+    "critique": {
+      "executions": 1,
+      "rejections": 0,
+      "failures": 0,
+      "retries": 0,
+      "json_invalid": 0,
+      "cost_gbp": 0.070464,
+      "mean_latency_ms": 32098.1,
+      "mean_confidence": 0.72,
+      "retry_rate": 0.0
+    }
+  },
+  "recommendations": [
+    "CRITIQUE MAY BE RUBBER-STAMPING: 100% of concepts passed on the first attempt. Read the findings \u2014 if they are thin or cosmetic-only, sharpen critique/vX.Y.md, raise thresholds.critique_min_mean_score, or lower its temperature.",
+    "Mean dossier confidence is 0.42 with search disabled on some runs. Enable a SearchProvider before judging research quality \u2014 you are currently measuring model recall, not research."
+  ],
+  "results": [
+    {
+      "brief_file": "01_fintech_series_b.yaml",
+      "project": "Ledgerline Series B Launch",
+      "run_id": "ledgerline-series-b-launch-1784005231",
+      "status": "completed",
+      "run_dir": "validation\\20260714-060031\\runs\\ledgerline-series-b-launch-1784005231",
+      "duration_s": 329.2,
+      "cost_gbp": 0.40443,
+      "tokens_in": 32748,
+      "tokens_out": 17907,
+      "failure_reason": "",
+      "dossier_confidence": 0.42,
+      "search_enabled": false,
+      "search_queries": 0,
+      "search_cache_hits": 0,
+      "credible_sources": 0,
+      "open_questions": 7,
+      "positioning": "Ledgerline is the treasury platform built to be handed to your board without explanation \u2014 institutional by design, not by size \u2014 so the CFO who chooses it looks prudent, not adventurous.",
+      "concept": "The Underwriting \u2014 a CFO scrutinises Ledgerline the way she scrutinises a bank, and the Series B is the receipt that lets her stop performing certainty and finally have it.",
+      "revisions_required": 0,
+      "critique_recommendation": "pass_with_notes",
+      "critique_scores": {
+        "originality": 7,
+        "emotional_impact": 7,
+        "brand_alignment": 8,
+        "strategic_accuracy": 8,
+        "clarity": 6,
+        "memorability": 6,
+        "differentiation": 7,
+        "story_strength": 7,
+        "execution_risk": 6
+      },
+      "critique_mean": 6.89,
+      "critique_findings": [
+        {
+          "criterion": "clarity",
+          "severity": "significant",
+          "specific": "The Series B enters her file not as celebration but as evidence: a dated, stamped term entered onto the assessment page beside 'financial standing'. She checks it against a written standard in the margin.",
+          "why": "The strategic pivot of the entire film \u2014 that a Series B REDUCES rather than signals startup risk \u2014 is counterintuitive and is carried almost entirely by a silent insert of a document. A CFO audience's default reading of 'Series B' is 'still burning cash, still pre-profit, still fragile.' The film asserts the reframe ('you're evaluating our survival') but the visual of a funding round being 'checked and passing' does not on its own prove survival; a raise is arguably evidence of dependence on external capital. On first viewing the audience may read the Series B exactly as the fear the film claims to dispel, without a line that explicitly recasts capitalisation as balance-sheet durability.",
+          "required_fix": "Add one on-screen line at Shot 6 that names WHY the raise reads as survival evidence to a scrutineer (e.g. framing it as capital runway / balance-sheet standing that outlasts the contract term), so the reframe is earned on screen and not assumed."
+        },
+        {
+          "criterion": "memorability",
+          "severity": "significant",
+          "specific": "Clean end frame on paper-white ... reads like a memo, not an ad. Silence, then a single soft resolve. No swell.",
+          "why": "The concept's discipline \u2014 restraint, no music, memo aesthetic \u2014 is strategically correct but risks producing a film that is admired and then forgotten. A week later the retained asset is 'the counterparty-file device,' which is a smart mechanic, but there is no single searing image or line that lodges the BRAND. 'Institutional by design, not by size' is a good positioning line but it is abstract; nothing visual pins Ledgerline specifically to the memory rather than the idea of prudent treasury software generically.",
+          "required_fix": "Elevate one moment to be the durable brand anchor \u2014 either the counterparty-file device explicitly branded as a repeatable idea, or a single held image (the two-screens-to-one-number resolution) treated as the signature frame \u2014 so recall attaches to Ledgerline, not merely to the technique."
+        },
+        {
+          "criterion": "differentiation",
+          "severity": "cosmetic",
+          "specific": "Institutional by design, not by size. LEDGERLINE. The treasury platform you can hand to your board without explanation.",
+          "why": "The restrained, anti-hype, document-driven register is genuinely differentiated FROM the confetti-Series-B convention it names. But 'institutional restraint as a look' is itself an increasingly crowded B2B fintech move (understated, serif, no-music films are now their own clich\u00e9 among enterprise vendors). The counterparty-file mechanic is the real differentiator; the grade and typography are not.",
+          "required_fix": "Ensure the counterparty-file scrutiny mechanic \u2014 not the muted aesthetic \u2014 is the load-bearing distinctive asset, since the aesthetic alone is now shared ground."
+        },
+        {
+          "criterion": "execution_risk",
+          "severity": "cosmetic",
+          "specific": "Casting: a credible 45-55 CFO whose stillness reads as controlled, not calm ... her reflection no longer watching itself.",
+          "why": "The film's entire payload rests on micro-performance: 'performed calm' vs 'genuine calm,' a reflection watching itself, shoulders dropping. This is achievable with AI generation but is the highest-risk element in the pipeline \u2014 subtle sustained human interiority and consistent facial identity across nine shots (night office, boardroom, back to night office) is exactly where AI continuity and emotional legibility break. The concept is generatable but the emotional beat could flatten into 'tired woman looks at screen' without careful direction/selection.",
+          "required_fix": "Storyboard a fallback where the calm/performed-calm distinction is carried by staging and light (the two-screens-to-one-screen, cold-to-warm resolution) rather than relying solely on facial micro-acting, in case AI-generated performance cannot hold the interiority across continuous identity."
+        }
+      ],
+      "prompt_versions": {
+        "research_plan": "v1.0",
+        "research": "v1.0",
+        "strategy": "v1.1",
+        "creative": "v1.0",
+        "critique": "v2.0"
+      },
+      "knowledge_versions": {
+        "creative_standards": "v1.0",
+        "production_standards": "v1.0"
+      },
+      "agents": {
+        "research_plan": {
+          "agent": "research_plan",
+          "executions": 1,
+          "successes": 1,
+          "failures": 0,
+          "rejections": 0,
+          "total_retries": 0,
+          "json_valid_count": 1,
+          "human_approved_count": 0,
+          "total_tokens_in": 1936,
+          "total_tokens_out": 1722,
+          "total_cost_gbp": 0.024994,
+          "total_duration_ms": 36141.88520004973,
+          "mean_confidence": 0.62,
+          "mean_duration_ms": 36141.9,
+          "success_rate": 1.0,
+          "json_validation_rate": 1.0
+        },
+        "research": {
+          "agent": "research",
+          "executions": 1,
+          "successes": 1,
+          "failures": 0,
+          "rejections": 0,
+          "total_retries": 0,
+          "json_valid_count": 1,
+          "human_approved_count": 0,
+          "total_tokens_in": 5288,
+          "total_tokens_out": 6781,
+          "total_cost_gbp": 0.092887,
+          "total_duration_ms": 142283.4378000116,
+          "mean_confidence": 0.42,
+          "mean_duration_ms": 142283.4,
+          "success_rate": 1.0,
+          "json_validation_rate": 1.0
+        },
+        "strategy": {
+          "agent": "strategy",
+          "executions": 1,
+          "successes": 1,
+          "failures": 0,
+          "rejections": 0,
+          "total_retries": 0,
+          "json_valid_count": 1,
+          "human_approved_count": 0,
+          "total_tokens_in": 12035,
+          "total_tokens_out": 3133,
+          "total_cost_gbp": 0.109415,
+          "total_duration_ms": 44235.020000021905,
+          "mean_confidence": 0.4,
+          "mean_duration_ms": 44235.0,
+          "success_rate": 1.0,
+          "json_validation_rate": 1.0
+        },
+        "creative": {
+          "agent": "creative",
+          "executions": 1,
+          "successes": 1,
+          "failures": 0,
+          "rejections": 0,
+          "total_retries": 0,
+          "json_valid_count": 1,
+          "human_approved_count": 0,
+          "total_tokens_in": 5210,
+          "total_tokens_out": 4359,
+          "total_cost_gbp": 0.10667,
+          "total_duration_ms": 74327.32800010126,
+          "mean_confidence": 0.79,
+          "mean_duration_ms": 74327.3,
+          "success_rate": 1.0,
+          "json_validation_rate": 1.0
+        },
+        "critique": {
+          "agent": "critique",
+          "executions": 1,
+          "successes": 1,
+          "failures": 0,
+          "rejections": 0,
+          "total_retries": 0,
+          "json_valid_count": 1,
+          "human_approved_count": 0,
+          "total_tokens_in": 8279,
+          "total_tokens_out": 1912,
+          "total_cost_gbp": 0.070464,
+          "total_duration_ms": 32098.147199954838,
+          "mean_confidence": 0.72,
+          "mean_duration_ms": 32098.1,
+          "success_rate": 1.0,
+          "json_validation_rate": 1.0
+        }
+      }
+    }
+  ]
+}

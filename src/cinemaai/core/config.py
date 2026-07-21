@@ -115,6 +115,31 @@ class Config:
             return float(specific)
         return float(self.get("models.temperature.default", 0.7))
 
+    def max_output_tokens_for(self, agent: str) -> int:
+        """Output ceiling for one agent.
+
+        A single global cap is wrong: a Critique verdict is small and a Research
+        Dossier is the largest artifact in the system. Capping both at 8192 does
+        not make research cheaper — it truncates the dossier mid-object and the
+        run pays for the whole thing twice on retry. The provider still clamps
+        this down to the model's real ceiling, so over-asking cannot 400.
+        """
+        specific = self.get(f"models.max_output_tokens_per_agent.{agent}")
+        if specific is not None:
+            return int(specific)
+        return int(self.get("models.max_output_tokens", 4096))
+
+    def retries_for(self, agent: str) -> int:
+        """Retry budget for one agent, defaulting to the global limit.
+
+        Agents do not fail at the same rate: the ones emitting large nested
+        payloads need more headroom than the ones emitting a verdict.
+        """
+        specific = self.get(f"iteration_limits.retries_per_agent.{agent}")
+        if specific is not None:
+            return int(specific)
+        return int(self.iteration_limits.get("same_tier_retries", 1))
+
     def prompt_versions(self) -> dict[str, str]:
         return {k: v for k, v in (self.get("prompts.versions", {}) or {}).items()
                 if v}

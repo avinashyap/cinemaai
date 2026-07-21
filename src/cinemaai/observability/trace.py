@@ -67,6 +67,7 @@ class AgentStep:
     output_artifact: str = ""      # storage locator
     status: StepStatus = StepStatus.PENDING
     json_valid: bool = False
+    truncated: bool = False   # output hit the token ceiling and was salvaged
     human_approved: bool | None = None
     error: str = ""
     notes: str = ""
