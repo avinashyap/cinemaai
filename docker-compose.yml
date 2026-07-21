@@ -1,0 +1,73 @@
+# CinemaAI — full stack.
+#
+#   cp .env.example .env      # add your API key
+#   docker compose up --build
+#   open http://localhost:8080
+#
+# The frontend serves the UI and reverse-proxies /api to the backend, so the
+# browser only ever talks to one origin and no vendor key is exposed.
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+    # Not published to the host by default: the frontend reaches it over the
+    # internal network. Uncomment to hit the API or /api/docs directly.
+    # ports:
+    #   - "8787:8787"
+    environment:
+      # IPv4. Docker's default bridge network is IPv4-only and the "::" bind
+      # resolves IPv6-only in this image, which leaves nginx unable to reach
+      # the backend. The local dev default stays "::" for the opposite reason.
+      HOST: "0.0.0.0"
+      PORT: "8787"
+      CINEMAAI_MEMORY_DIR: /app/memory
+      # Read from .env — never baked into the image.
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-3-5-sonnet-latest}
+      TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+      BRAVE_API_KEY: ${BRAVE_API_KEY:-}
+      EACHLABS_API_KEY: ${EACHLABS_API_KEY:-}
+      CINEMAAI_EMBEDDING_PROVIDER: ${CINEMAAI_EMBEDDING_PROVIDER:-null}
+      CINEMAAI_MEMORY_INDEX: ${CINEMAAI_MEMORY_INDEX:-auto}
+      DEBUG_LLM: ${DEBUG_LLM:-0}
+    volumes:
+      # Memory must outlive the container or every restart is amnesia.
+      - cinemaai-memory:/app/memory
+      - cinemaai-uploads:/app/uploads
+      - cinemaai-outputs:/app/outputs
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8787/api/health', timeout=4).status==200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  frontend:
+    build:
+      context: .
+      dockerfile: docker/frontend.Dockerfile
+      args:
+        # VITE_* values are compiled into the bundle at build time. Changing
+        # one requires `docker compose build frontend`, not just a restart.
+        VITE_ORCHESTRATOR: ${VITE_ORCHESTRATOR:-local}
+        VITE_LLM_PROVIDER: ${VITE_LLM_PROVIDER:-openai}
+        VITE_SPEECH_PROVIDER: ${VITE_SPEECH_PROVIDER:-browser}
+        VITE_ATLAS_VOICE_LANG: ${VITE_ATLAS_VOICE_LANG:-en-US}
+    ports:
+      - "${CINEMAAI_PORT:-8090}:80"
+    depends_on:
+      backend:
+        # Waits for the healthcheck, not just process start, so the first
+        # request cannot race the backend's memory warm-up.
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  cinemaai-memory:
+  cinemaai-uploads:
+  cinemaai-outputs:

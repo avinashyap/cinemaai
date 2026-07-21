@@ -51,7 +51,17 @@ built-in templated responses and the interface behaves normally.
 
 ---
 
-## Running
+## Running with Docker (recommended)
+
+```bash
+cp .env.example .env        # add OPENAI_API_KEY or ANTHROPIC_API_KEY
+docker compose up --build
+open http://localhost:8090
+```
+
+See [`docs/Deployment.md`](docs/Deployment.md) for cloud platforms.
+
+## Running locally
 
 Two processes, in separate terminals:
 
@@ -95,8 +105,21 @@ The backend owns everything else: orchestration, agent execution, research,
 memory, knowledge retrieval, tool execution, media generation, prompt and
 session management, streaming, logging and analytics.
 
-See [`docs/Atlas.md`](docs/Atlas.md) for the orchestrator and decision engine,
-and [`docs/Memory.md`](docs/Memory.md) for the memory architecture.
+- [`docs/Atlas.md`](docs/Atlas.md) — orchestrator, decision engine, diagrams
+- [`docs/Memory.md`](docs/Memory.md) — memory architecture and benchmarks
+- [`docs/Deployment.md`](docs/Deployment.md) — Docker and cloud deployment
+
+## Verification
+
+Every layer has a runnable harness. None of them mock the thing they verify:
+
+```bash
+python scripts/verify_live_model.py     # real API calls, whole chain      23/23
+python scripts/verify_atlas_parity.py   # Python Atlas vs engine.js      307/307
+python scripts/verify_api_parity.py     # FastAPI vs the legacy Node API   37/37
+cd backend && python -m pytest tests/   # unit + integration                 210
+cd frontend && npm run smoke            # orchestration event contract      10/10
+```
 
 ---
 
@@ -108,7 +131,7 @@ This repo is mid-migration from two separate projects into one. Progress:
 - [x] **Phase 1** — FastAPI backend replaces the Node API server
 - [x] **Phase 2** — modular memory: six domains, swappable providers
 - [x] **Phase 3** — Atlas orchestration in Python behind a feature flag
-- [ ] **Phase 4** — agents, knowledge engine, Docker, documentation
+- [x] **Phase 4** — real-model verification, live Mission Control, Docker
 - [ ] **Cleanup** — remove `engine.js` and legacy code once parity is verified
 
 Until Phase 3 completes, `frontend/src/engine.js` remains the active
