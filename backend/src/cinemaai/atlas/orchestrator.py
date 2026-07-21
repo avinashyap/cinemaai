@@ -33,7 +33,8 @@ from .intent import Mode
 from .intent import classify as classify_intent
 from .policy import MemoryDecisionEngine, PolicyConfig
 from .prompts import (compose_atlas_prompt, compose_conversation_prompt,
-                      compose_specialist_prompt, conversation_fallback)
+                      compose_knowledge_prompt, compose_specialist_prompt,
+                      conversation_fallback)
 from .reasoning import (Communication, Reasoning, Retrieval, Selection,
                         Synthesis, brief_for)
 from .roster import MISSIONS, OWNER_IDX, SPECIALISTS
@@ -137,11 +138,16 @@ class Atlas:
 
         yield {"type": "intent", "intent": intent.to_dict()}
 
-        if intent.mode is Mode.CONVERSATION:
-            async for event in self._run_conversation(utterance, intent, trace,
-                                                      turn_id,
-                                                      session_id=session_id,
-                                                      project=project):
+        # Conversation and Knowledge are both answered by Atlas directly. Neither
+        # publishes an orchestration event, so Mission Control never appears for
+        # small talk or for a question — it is reserved for genuine coordination.
+        if intent.is_direct_answer:
+            async for event in self._run_direct(utterance, intent, trace,
+                                                turn_id,
+                                                session_id=session_id,
+                                                project=project,
+                                                allow_memory_answer=(
+                                                    allow_memory_answer)):
                 yield event
             return
 
@@ -287,35 +293,72 @@ class Atlas:
                "trace": trace.to_dict()}
         log.info("atlas turn %s", trace.summary())
 
-    async def _run_conversation(self, utterance: str, intent, trace,
-                                turn_id: str, *, session_id: str | None,
-                                project: str | None
-                                ) -> AsyncIterator[dict[str, Any]]:
-        """A conversational turn: Atlas answering directly.
+    async def _run_direct(self, utterance: str, intent, trace,
+                          turn_id: str, *, session_id: str | None,
+                          project: str | None,
+                          allow_memory_answer: bool = True
+                          ) -> AsyncIterator[dict[str, Any]]:
+        """Atlas answering by himself — conversation or knowledge.
 
         Nothing is published to the orchestration bus, so Mission Control never
-        opens. No specialists engage, no memory sweep runs, no knowledge is
-        retrieved — none of it would inform "good morning", and all of it would
-        make the reply slower and stranger.
+        opens. No specialists engage and no plan is built: neither "good
+        morning" nor "what is Docker" is coordination work.
+
+        The two modes differ in what informs the answer:
+          CONVERSATION  nothing. No memory is consulted; none of it would
+                        improve a greeting, and the sweep would only add
+                        latency to the one reply that must feel instant.
+          KNOWLEDGE     memory is consulted quietly. A question asked twice
+                        should be answered instantly the second time, and
+                        earlier discussion often bears on it — but the user is
+                        never shown a panel for it.
         """
-        trace.route = Route.CONVERSATION
+        is_knowledge = intent.mode is Mode.KNOWLEDGE
+        trace.route = Route.KNOWLEDGE if is_knowledge else Route.CONVERSATION
+
+        context: list = []
+        if is_knowledge:
+            hits = await self.decisions.gather(utterance, trace)
+            if allow_memory_answer:
+                replay = self.decisions.can_answer_from_memory(
+                    utterance, hits, trace)
+                if replay is not None:
+                    answer = (replay.record.payload or {}).get("atlasText") or ""
+                    trace.route = Route.MEMORY
+                    trace.llm_calls_avoided += 1
+                    yield {"type": "token", "token": answer}
+                    yield {"type": "done", "full": answer,
+                           "route": Route.MEMORY.value,
+                           "trace": trace.to_dict()}
+                    log.info("atlas turn %s", trace.summary())
+                    return
+            context = self.decisions.context_for(utterance, hits, trace)
 
         if self.stream_fn is None:
-            answer = conversation_fallback(utterance)
+            answer = ("" if is_knowledge else conversation_fallback(utterance))
+            if is_knowledge:
+                # There is no honest deterministic answer to "what is RAG", so
+                # say that plainly rather than inventing one.
+                answer = ("I can't answer that one without a model connected. "
+                          "Add a provider key and ask me again.")
             trace.llm_calls_avoided += 1
             trace.step("Is an external model available?", Verdict.MISS,
                        detail="no provider configured; Atlas answered directly")
             yield {"type": "token", "token": answer}
         else:
             trace.llm_calls += 1
+            request = (compose_knowledge_prompt(
+                utterance,
+                memories=[{"summary": (h.record.payload or {}).get("summary")
+                           or h.record.text} for h in context])
+                if is_knowledge else compose_conversation_prompt(utterance))
             answer = ""
             try:
-                async for token in self.stream_fn(
-                        compose_conversation_prompt(utterance)):
+                async for token in self.stream_fn(request):
                     answer += token
                     yield {"type": "token", "token": token}
             except Exception as exc:  # noqa: BLE001
-                log.exception("atlas: conversation stream failed")
+                log.exception("atlas: direct stream failed")
                 trace.step("Did the model respond?", Verdict.MISS,
                            detail=str(exc))
                 if not answer:
@@ -323,8 +366,8 @@ class Atlas:
                     yield {"type": "token", "token": answer}
 
         # Persisted so the session reads as one continuous conversation.
-        # Harmless for recall: a greeting cannot clear the replay confidence
-        # bar for a substantive question, because coverage would be near zero.
+        # Harmless for recall: a greeting cannot clear the replay confidence bar
+        # for a substantive question, because coverage would be near zero.
         await self._remember(utterance, answer, {"engaged": []},
                              session_id=session_id, project=project)
 

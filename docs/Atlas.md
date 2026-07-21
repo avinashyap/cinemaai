@@ -49,45 +49,66 @@ utterances.
 ## 1a. Execution modes — classified before anything runs
 
 Atlas decides how much machinery a request deserves BEFORE any of it starts.
-Greeting someone should not wake six specialists, sweep five memory domains and
-open a panel.
+Greeting someone should not wake six specialists, and **Mission Control must
+never appear simply because the user asked a question.**
 
 | Mode | Triggers | What runs |
 |---|---|---|
-| **Conversation** | greetings, thanks, acknowledgement, farewell, identity, small talk | Atlas answers directly. No orchestration, no memory sweep, no specialists, **no Mission Control**. |
-| **Reasoning** | explain, compare, analyse, research, plan, questions | Memory and knowledge consulted, panel warranted. |
-| **Execution** | create, generate, build, produce, draft, design | Full orchestration — the specialist team collaborates. |
+| **Conversation** | greetings, thanks, praise, banter, identity | Atlas replies directly. No orchestration, **no memory**, no specialists, **no panel**. |
+| **Knowledge** | "what is RAG", "explain MCP", "compare GPT and Claude" | Atlas answers directly. Memory consulted *quietly*. No specialists, **no panel**. |
+| **Reasoning** | "help me decide", "analyse this", "compare these two angles" | Atlas thinks. Memory + knowledge consulted, panel shown, specialists may assist. |
+| **Execution** | create, generate, build, produce, execute | Full orchestration — the specialist team collaborates. |
 
 ```
-utterance ──▶ classify (pattern-based, NO model call)
+utterance ──▶ classify (pattern-based, NO model call, ~5 µs)
                   │
-      ┌───────────┼────────────┐
-      ▼           ▼            ▼
- CONVERSATION  REASONING   EXECUTION
-      │           └─────┬──────┘
-      ▼                 ▼
- answer directly   full lifecycle (§2)
- 0 events          panel opens
+   ┌──────────────┼───────────────┬───────────────┐
+   ▼              ▼               ▼               ▼
+CONVERSATION  KNOWLEDGE      REASONING       EXECUTION
+   │              │               └───────┬───────┘
+   ▼              ▼                       ▼
+ reply       answer + quiet         full lifecycle (§2)
+ 0 events    memory · 0 events      panel opens
 ```
 
 **Why the classifier is not a model call.** A greeting must be answered
 instantly — routing "hi" through a model just to discover it is a greeting adds
 exactly the latency the mode exists to remove. And classification runs on every
 request, so a model call here would be the one unavoidable LLM call in a system
-whose premise is avoiding unavoidable LLM calls.
+whose premise is avoiding unavoidable LLM calls. Measured at **5 µs**.
+
+### The hard case: Knowledge vs Reasoning
+
+The verb cannot decide it. *"Compare GPT and Claude"* is a question about the
+world; *"compare these two angles"* is strategy about our own work. Both are
+"compare".
+
+**What the verb acts ON is the signal.** First-person and deictic markers —
+`our`, `we`, `my`, `this`, `these`, `the client`, `the campaign` — turn an
+ambiguous analysis verb into deliberation about this studio's business:
+
+| Utterance | Mode |
+|---|---|
+| explain how vector databases work | Knowledge |
+| explain why **our** campaign underperformed | Reasoning |
+| compare GPT and Claude | Knowledge |
+| compare **our** two positioning angles | Reasoning |
+
+### Three classification subtleties, each found by a failing case
+
+- **A production verb inside a question is a noun, not an order.** *"What is a
+  storyboard?"* contains `storyboard`; *"why do films use storyboards?"*
+  contains it too. Checking execution verbs first sent both into full
+  orchestration — precisely what the Mission Control rule forbids. An
+  interrogative opener now suppresses the execution check.
+- **Domain nouns are not production verbs.** `launch`, `film`, `script`, `edit`
+  and `shoot` are absent from the execution list: *"plan the launch"* and
+  *"what should we charge for a launch film"* are questions about work.
+- **`make` is qualified** (`make a`, `make me`, …). Bare `make` classified
+  *"does that make sense"* as a production request.
 
 **Ambiguity resolves upward, never down.** Under-serving a real request is a
-visible failure; over-serving a casual one costs a panel flash. Only utterances
-matching an explicit conversational pattern are routed to Conversation.
-
-Two classification subtleties worth knowing:
-
-- Domain nouns are **not** production verbs. "launch", "film", "script",
-  "edit" and "shoot" are absent from the execution list, because "plan the
-  launch" and "what should we charge for a launch film" are questions about
-  work, not orders to perform it. Including them misrouted both.
-- `make` is qualified (`make a`, `make me`, …). Bare `make` classified "does
-  that make sense" as a production request.
+visible failure; over-serving a casual one costs a panel flash.
 
 ## 2. Request lifecycle
 

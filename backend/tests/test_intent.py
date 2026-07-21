@@ -54,14 +54,47 @@ def test_specified_conversation_examples(utterance):
 
 
 @pytest.mark.parametrize("utterance", [
-    "Help me plan the launch campaign",
-    "Explain the prediction gap",
-    "Compare these two positioning angles",
+    "What is RAG?",
+    "Explain MCP.",
+    "How does memory work?",
+    "Compare GPT and Claude.",
+    "What is Docker?",
+])
+def test_specified_knowledge_examples(utterance):
+    assert classify_intent(utterance).mode is Mode.KNOWLEDGE
+
+
+@pytest.mark.parametrize("utterance", [
+    "Help me decide between these two routes",
+    "Analyse this positioning",
     "Research the fintech market",
-    "Analyse our current positioning",
+    "Compare these two positioning angles",
+    "Review the proposal",
+    "Think through our launch sequence",
 ])
 def test_specified_reasoning_examples(utterance):
     assert classify_intent(utterance).mode is Mode.REASONING
+
+
+# The distinction the verb cannot make. Both of these are "compare".
+def test_knowledge_and_reasoning_are_separated_by_ownership_not_verb():
+    assert classify_intent(
+        "compare GPT and Claude").mode is Mode.KNOWLEDGE
+    assert classify_intent(
+        "compare our two positioning angles").mode is Mode.REASONING
+    assert classify_intent(
+        "explain how vector databases work").mode is Mode.KNOWLEDGE
+    assert classify_intent(
+        "explain why our campaign underperformed").mode is Mode.REASONING
+
+
+def test_a_bare_question_never_summons_the_team():
+    """Mission Control must never appear just because a question was asked."""
+    for utterance in ("what is a storyboard?", "how does streaming work?",
+                      "what does a producer do?"):
+        intent = classify_intent(utterance)
+        assert intent.mode is Mode.KNOWLEDGE
+        assert intent.needs_orchestration is False
 
 
 @pytest.mark.parametrize("utterance", [
@@ -78,7 +111,9 @@ def test_specified_execution_examples(utterance):
 @pytest.mark.parametrize("utterance", [
     "hey", "yo", "good evening", "cheers", "ok", "got it", "bye",
     "how's it going", "tell me about yourself", "what is CinemaAI",
-    "does that make sense",
+    "does that make sense", "good night", "how's your day?",
+    "you're funny.", "nice work.", "tell me a joke.", "what do you think?",
+    "well done", "love it",
 ])
 def test_more_conversational_forms(utterance):
     assert classify_intent(utterance).mode is Mode.CONVERSATION
@@ -146,10 +181,25 @@ def test_conversation_skips_orchestration_and_memory():
 
 
 def test_reasoning_and_execution_want_the_full_machinery():
-    for utterance in ("Explain the prediction gap", "Create a campaign"):
+    for utterance in ("Analyse this positioning", "Create a campaign"):
         intent = classify_intent(utterance)
         assert intent.needs_orchestration is True
         assert intent.needs_memory is True
+
+
+def test_knowledge_consults_memory_but_never_orchestrates():
+    """A question asked twice should be instant; it still gets no panel."""
+    intent = classify_intent("what is RAG?")
+    assert intent.needs_orchestration is False
+    assert intent.needs_memory is True
+    assert intent.is_direct_answer is True
+
+
+def test_conversation_consults_nothing():
+    intent = classify_intent("good morning")
+    assert intent.needs_orchestration is False
+    assert intent.needs_memory is False
+    assert intent.is_direct_answer is True
 
 
 # ------------------------------------------------------------- turn behaviour
@@ -169,9 +219,47 @@ async def test_reasoning_does_publish_orchestration_events(captured):
     atlas, events = captured
     atlas.stream_fn = fake_stream("an answer")
 
-    await collect(atlas.run_turn("Explain the prediction gap"))
+    await collect(atlas.run_turn("Analyse this positioning"))
 
     assert [e for e in events if e["type"] == narration.ATLAS_RECEIVED]
+
+
+@pytest.mark.asyncio
+async def test_knowledge_publishes_no_orchestration_events(captured):
+    """The Mission Control rule: a question is not coordination work."""
+    atlas, events = captured
+    atlas.stream_fn = fake_stream("Docker packages software into containers.")
+
+    turn = await collect(atlas.run_turn("What is Docker?"))
+
+    assert events == []
+    assert turn[-1]["route"] == "knowledge"
+    assert not [e for e in turn if e["type"] == "plan"]
+
+
+@pytest.mark.asyncio
+async def test_knowledge_does_consult_memory(captured):
+    atlas, _ = captured
+    atlas.stream_fn = fake_stream("An answer about retrieval augmentation.")
+
+    turn = await collect(atlas.run_turn("What is RAG?"))
+
+    questions = [s["question"] for s in turn[-1]["trace"]["steps"]]
+    assert "Does memory contain anything relevant?" in questions
+
+
+@pytest.mark.asyncio
+async def test_a_repeated_question_is_answered_from_memory(captured):
+    atlas, _ = captured
+    atlas.stream_fn = fake_stream(
+        "Docker packages software into portable containers.")
+    await collect(atlas.run_turn("What is Docker?"))
+
+    atlas.stream_fn = fake_stream("SHOULD NOT BE CALLED")
+    turn = await collect(atlas.run_turn("What is Docker?"))
+
+    assert turn[-1]["route"] == "memory"
+    assert "SHOULD NOT BE CALLED" not in turn[-1]["full"]
 
 
 @pytest.mark.asyncio
@@ -211,7 +299,8 @@ async def test_intent_is_the_first_event_of_every_turn(captured):
     atlas, _ = captured
     atlas.stream_fn = fake_stream("x")
 
-    for utterance in ("Hi", "Explain the gap", "Create a campaign"):
+    for utterance in ("Hi", "What is Docker?", "Analyse this",
+                      "Create a campaign"):
         turn = await collect(atlas.run_turn(utterance))
         assert turn[0]["type"] == "intent"
         assert turn[0]["intent"]["mode"]
