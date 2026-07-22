@@ -78,18 +78,57 @@ async def test_a_creative_task_produces_a_structured_deliverable(captured):
 
 
 @pytest.mark.asyncio
-async def test_deliverable_emits_live_progress_events(captured):
+async def test_deliverable_choreographs_sequential_handoffs(captured):
     atlas, events = captured
     await collect(atlas.run_turn("Create a brand film for a SaaS launch"))
 
     types = [e["type"] for e in events]
-    assert "atlas_deliverable_started" in types
-    assert "atlas_deliverable_section" in types
+    # One specialist_active per specialist, in order, then Atlas returns, then
+    # the deliverable is revealed — the whole choreography, sequential.
+    assert types.count("atlas_specialist_active") >= 2
+    assert "atlas_returning" in types
     assert "atlas_deliverable_complete" in types
-    # Started must precede any section, which must precede complete.
-    assert types.index("atlas_deliverable_started") < \
-           types.index("atlas_deliverable_section") < \
+    assert types.index("atlas_specialist_active") < \
+           types.index("atlas_returning") < \
            types.index("atlas_deliverable_complete")
+    # The completion carries the whole finished deliverable (revealed only now).
+    complete = next(e for e in events if e["type"] == "atlas_deliverable_complete")
+    assert complete["payload"]["deliverable"]["sections"]
+
+
+@pytest.mark.asyncio
+async def test_only_one_specialist_is_active_at_a_time(captured):
+    """Sequential handoffs: each active event fires before the next specialist."""
+    atlas, events = captured
+    await collect(atlas.run_turn("Create a launch campaign for a fintech film"))
+
+    actives = [e for e in events if e["type"] == "atlas_specialist_active"]
+    owners = [e["payload"]["owner"] for e in actives]
+    assert owners == list(dict.fromkeys(owners))       # no repeats
+    # The last active specialist is Vale's executive review.
+    assert actives[-1]["payload"]["isReview"] is True
+    assert actives[-1]["payload"]["owner"] == "Vale"
+
+
+@pytest.mark.asyncio
+async def test_no_reasoning_log_events_during_a_deliverable(captured):
+    """Atlas goes quiet — the galaxy tells the story, not a log panel."""
+    atlas, events = captured
+    await collect(atlas.run_turn("Create a cinematic film for our brand"))
+
+    # None of the line-bearing narration events (which drive the text panel).
+    line_events = [e for e in events if e.get("payload", {}).get("line")]
+    assert line_events == []
+
+
+@pytest.mark.asyncio
+async def test_lead_is_chosen_by_the_task(captured):
+    from cinemaai.atlas.deliverable import choose_lead, build_sequence
+    # The four vision examples, end to end through the sequence.
+    assert build_sequence(choose_lead("create a marketing campaign"))[0] == "Marketing"
+    assert build_sequence(choose_lead("build a business strategy"))[0] == "Strategy"
+    assert build_sequence(choose_lead("create a cinematic film"))[0] == "Creative"
+    assert build_sequence(choose_lead("write a sales proposal"))[0] == "Sales"
 
 
 @pytest.mark.asyncio

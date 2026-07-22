@@ -40,11 +40,12 @@ class Section:
     domain: str         # internal owner key — Strategy, Creative, …
     body: str = ""
     fallback: bool = False   # produced from a template rather than a model
+    is_review: bool = False  # the closing executive review (Vale)
 
     def to_dict(self) -> dict:
         return {"id": self.id, "title": self.title, "owner": self.owner,
                 "role": self.role, "domain": self.domain, "body": self.body,
-                "fallback": self.fallback}
+                "fallback": self.fallback, "isReview": self.is_review}
 
 
 @dataclass
@@ -94,6 +95,96 @@ _SECTION_SPEC = {
 }
 
 
+# ---------------------------------------------------------- collaboration graph
+# NOT a fixed production chain. Atlas picks a lead (the plan's primary), and the
+# lead pulls in only the collaborators the task genuinely needs. Different leads
+# produce different sequences, so the organisation stays believable. Vale (Client
+# Success) always closes with an executive review.
+#
+# Verified against the brief's examples:
+#   Marketing  Ines → Nova → Koto → Vale      Strategy  Mercer → Orion → Vale
+#   Creative   Nova → Koto → Vale             Sales     Orion → Mercer → Vale
+_COLLABORATION = {
+    "Strategy": ("Sales",),
+    "Marketing": ("Creative", "Production"),
+    "Creative": ("Production",),
+    "Production": ("Creative",),
+    "Sales": ("Strategy",),
+    "Client Success": ("Strategy",),
+}
+_REVIEWER = "Client Success"
+
+#: Concise, human-readable status lines shown while a specialist is active — the
+#: story the UI tells, never engineering logs.
+STATUS_LINES = {
+    "Strategy": ("Framing the positioning", "Mapping the prediction gap",
+                 "Sequencing the launch"),
+    "Marketing": ("Developing marketing strategy", "Finding the target audience",
+                  "Analysing competitors"),
+    "Creative": ("Creating the campaign concept", "Developing the story",
+                 "Building the visual language"),
+    "Production": ("Planning production", "Preparing the storyboard",
+                   "Optimising the production pipeline"),
+    "Sales": ("Qualifying the opportunity", "Building the business case",
+              "Shaping the offer"),
+    "Client Success": ("Reviewing quality", "Checking consistency",
+                       "Approving final delivery"),
+}
+
+
+#: Focused keywords for choosing the deliverable LEAD — what kind of work is
+#: this? Kept separate from the knowledge-index routing (which owns the ring and
+#: is shared with engine.js): that scoring answers "which document", which is not
+#: the same as "who should lead the piece". Checked in priority order; first
+#: domain to score wins, so more specific creative/marketing intents beat a
+#: generic "build".
+_LEAD_KEYWORDS = (
+    ("Marketing", ("marketing", "campaign", "growth", "audience", "demand",
+                   "go to market", "go-to-market", "channels", "social media",
+                   "advertising campaign", "email campaign")),
+    ("Creative", ("creative", "film", "concept", "story", "storytelling",
+                  "visual", "cinematic", "brand film", "spot", "advert",
+                  "treatment", "trailer", "video", "commercial", "aesthetic")),
+    ("Sales", ("sales", "proposal", "pitch deck", "pitch", "deal", "prospect",
+               "outreach", "quote", "rfp", "cold email")),
+    ("Strategy", ("strategy", "positioning", "position ", "differentiate",
+                  "differentiation", "roadmap", "go-to-market strategy")),
+    ("Production", ("production", "storyboard", "edit", "render", "footage",
+                    "pipeline", "shoot", "post-production", "vfx")),
+)
+
+
+def choose_lead(utterance: str, fallback: str = "Strategy") -> str:
+    """Pick the lead specialist's domain for a deliverable.
+
+    Task-driven and dynamic: a marketing brief leads with Marketing, a film with
+    Creative, a proposal with Sales. Falls back to the plan's primary domain when
+    nothing distinctive matches, so it never guesses wildly.
+    """
+    text = f" {(utterance or '').lower()} "
+    best_domain, best_score = None, 0
+    for domain, keywords in _LEAD_KEYWORDS:
+        score = sum(1 for kw in keywords if kw in text)
+        if score > best_score:
+            best_domain, best_score = domain, score
+    return best_domain or fallback
+
+
+def build_sequence(lead_domain: str) -> list[str]:
+    """The collaboration sequence for a lead: lead → its collaborators → Vale.
+
+    Dynamic and lead-driven, so each task produces its own believable sequence.
+    """
+    ordered: list[str] = []
+    for domain in (lead_domain, *_COLLABORATION.get(lead_domain, ())):
+        if domain not in ordered:
+            ordered.append(domain)
+    # Vale reviews last — always the final voice before Atlas returns.
+    ordered = [d for d in ordered if d != _REVIEWER]
+    ordered.append(_REVIEWER)
+    return ordered
+
+
 def title_for(brief: str) -> tuple[str, str]:
     """A project title and subtitle, derived instantly from the brief.
 
@@ -108,8 +199,33 @@ def title_for(brief: str) -> tuple[str, str]:
     return title, "A CinemaAI production, directed by Atlas"
 
 
+_BY_OWNER = {s.owner: s for s in SPECIALISTS}
+
+
+def sequence_sections(sequence: list[str]) -> list[Section]:
+    """One section shell per specialist in the collaboration sequence.
+
+    The final specialist (Vale) is a review, titled accordingly.
+    """
+    sections: list[Section] = []
+    for pos, domain in enumerate(sequence):
+        spec = _BY_OWNER.get(domain)
+        if spec is None:
+            continue
+        is_review = (pos == len(sequence) - 1 and domain == _REVIEWER
+                     and len(sequence) > 1)
+        heading = ("Executive Review" if is_review
+                   else _SECTION_SPEC.get(domain, (spec.role, ""))[0])
+        section = Section(
+            id=domain.lower().replace(" ", "-"),
+            title=heading, owner=spec.name, role=spec.role, domain=domain)
+        section.is_review = is_review
+        sections.append(section)
+    return sections
+
+
 def plan_sections(engaged: list[int]) -> list[Section]:
-    """The empty section shells, one per engaged specialist, in plan order."""
+    """Section shells for an explicit list of specialist indices (legacy path)."""
     sections: list[Section] = []
     for idx in engaged:
         spec = SPECIALISTS[idx]
@@ -174,6 +290,37 @@ def compose_framing_prompt(brief: str, sections: list[Section]) -> dict:
 
 
 # ------------------------------------------------------------------ fallbacks
+def status_lines_for(domain: str) -> list[str]:
+    """The human-readable status lines shown while this specialist works."""
+    return list(STATUS_LINES.get(domain, ("Working",)))
+
+
+def compose_review_prompt(brief: str, sections: list["Section"]) -> dict:
+    """Vale's executive review — a short, confident sign-off over the work."""
+    parts = ", ".join(f"{s.owner}'s {s.title.lower()}"
+                      for s in sections if not s.is_review)
+    system = "\n\n".join([
+        "You are the executive reviewer at CinemaAI, giving the final "
+        "sign-off on a deliverable — the quality, the consistency, and that "
+        "it is ready to present.",
+        "Write 2-3 tight sentences: what is strong, that it holds together, "
+        "and your approval. Confident and specific, no preamble, no restating "
+        "the brief.",
+    ])
+    return {
+        "system": system,
+        "prompt": f'The brief: "{sanitize(brief)}". The work reviewed: {parts}.',
+        "temperature": 0.5,
+        "maxTokens": 200,
+    }
+
+
+def review_fallback(sections: list["Section"]) -> str:
+    return ("Reviewed end to end — the positioning, the concept and the "
+            "production plan hold together and stay on standard. Approved and "
+            "ready to present.")
+
+
 def section_fallback(section: Section) -> str:
     """A real, in-domain section when no model is available.
 

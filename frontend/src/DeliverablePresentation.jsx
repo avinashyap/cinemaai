@@ -96,30 +96,19 @@ export default function DeliverablePresentation() {
 
   useEffect(() => {
     const unsubscribe = subscribeOrchestrationEvents((evt) => {
-      if (!evt || !evt.type || !String(evt.type).startsWith('atlas_deliverable')) return;
-      const p = evt.payload || {};
-      const turnId = p.turnId || null;
-
-      if (evt.type === 'atlas_deliverable_started') {
-        turnRef.current = turnId;
-        setDoc({ title: p.title, subtitle: p.subtitle, brief: p.brief });
-        // Seed the section shells so they appear as "in progress" placeholders.
-        setSections((p.sections || []).map((s) => ({ ...s, body: '', done: false })));
-        setSummary('');
-        setReady(false);
-        setClosing(false);
-        setOpen(true);
-        return;
-      }
-      if (turnId && turnRef.current && turnId !== turnRef.current) return;
-
-      if (evt.type === 'atlas_deliverable_section') {
-        setSections((prev) => prev.map((s) => s.id === p.id
-          ? { ...s, body: p.body, fallback: p.fallback, done: true } : s));
-      } else if (evt.type === 'atlas_deliverable_complete') {
-        setSummary(p.summary || '');
-        setReady(true);
-      }
+      // The deliverable is revealed ONLY at completion — during the work the
+      // galaxy tells the story, not a document filling in. So the presentation
+      // opens on atlas_deliverable_complete with the whole finished piece, as
+      // Atlas says "it's ready".
+      if (!evt || evt.type !== 'atlas_deliverable_complete') return;
+      const d = (evt.payload && evt.payload.deliverable) || null;
+      if (!d) return;
+      setDoc({ title: d.title, subtitle: d.subtitle, brief: d.brief });
+      setSections((d.sections || []).map((s) => ({ ...s, done: true })));
+      setSummary(d.summary || '');
+      setReady(true);
+      setClosing(false);
+      setOpen(true);
     });
     return () => unsubscribe && unsubscribe();
   }, []);

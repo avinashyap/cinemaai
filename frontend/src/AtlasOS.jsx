@@ -102,6 +102,11 @@ class AtlasLogic extends DCLogic {
     this._unsubOrch = subscribeOrchestrationEvents((evt) => {
       log.info('orch.received', evt);
       if (!evt || !evt.type || !String(evt.type).startsWith('atlas_')) return;
+      // Handoff choreography — the galaxy telling the story. These events carry
+      // no `line` (they are not log text), so they are handled before the panel
+      // filter below and never reach the reasoning stream.
+      if (evt.type === 'atlas_specialist_active') { this.onSpecialistActive(evt.payload || {}); return; }
+      if (evt.type === 'atlas_returning') { this.onAtlasReturning(evt.payload || {}); return; }
       const line = evt.payload && evt.payload.line;
       if (!line) return;
       if (evt.type === 'atlas_received') {
@@ -523,7 +528,59 @@ class AtlasLogic extends DCLogic {
     }, SILENCE_MS);
   }
 
+  // The active specialist's name + current status, in CinemaAI's type. Fades in
+  // only while a specialist is working; the galaxy carries the rest.
+  updateStatusReadout() {
+    const name = this.refs.statusName, line = this.refs.statusLine, wrap = this.refs.statusWrap;
+    if (!wrap) return;
+    const active = this._choreoActive && this._activeName;
+    wrap.style.opacity = active ? '1' : '0';
+    if (!active) return;
+    if (name) name.textContent = `${this._activeName} · ${this._activeRole || ''}`;
+    if (line && this._activeStatuses) line.textContent = this._activeStatuses[this._statusIdx || 0] || '';
+  }
+
+  // ---- Handoff choreography ------------------------------------------------
+  // The organisation working, told by the galaxy. One specialist is active at a
+  // time; a beam of light travels from the previous focus (or Atlas's centre) to
+  // the next, who brightens, grows and breathes while the others rest. The ring
+  // never rearranges — only the spotlight moves. Driven entirely by the backend's
+  // real sequence, so the visible handoffs reflect genuine sequential work.
+  onSpecialistActive(p) {
+    const idx = SPECIALISTS.findIndex((s) => s.name === p.owner);
+    if (idx < 0) return;
+    const from = (this._activeSpecialist != null) ? this._activeSpecialist : 'center';
+    this._beams = this._beams || [];
+    this._beams.push({ from, to: idx, t0: this.clock, dur: 0.7 });
+    this._activeSpecialist = idx;
+    this._choreoActive = true;
+    this._activeName = p.owner;
+    this._activeRole = p.isReview ? 'Executive review' : p.role;
+    // Cycle the human status lines while this specialist works.
+    this._activeStatuses = (p.statuses && p.statuses.length) ? p.statuses : ['Working'];
+    this._statusIdx = 0;
+    this._statusNextAt = this.clock + 1.5;
+    log.info('choreo.specialist_active', { owner: p.owner, index: p.index });
+  }
+
+  onAtlasReturning() {
+    // The pulse comes home; Atlas becomes the focus again.
+    if (this._activeSpecialist != null) {
+      this._beams = this._beams || [];
+      this._beams.push({ from: this._activeSpecialist, to: 'center', t0: this.clock, dur: 0.7 });
+    }
+    this._activeSpecialist = null;
+    this._activeStatuses = null;
+    this._activeName = null;
+    // Let the returning beam finish, then hand emphasis back to the normal path.
+    if (this._choreoEndT) clearTimeout(this._choreoEndT);
+    this._choreoEndT = setTimeout(() => { this._choreoActive = false; }, 900);
+    log.info('choreo.atlas_returning', {});
+  }
+
   bargeIn() {
+    // A barge-in ends any handoff choreography in flight.
+    this._choreoActive = false; this._activeSpecialist = null; this._activeStatuses = null; this._beams = [];
     try { AtlasSpeech.cancel(); } catch (_) {}  // instant stop
     // A barge-in starts a fresh utterance; drop any half-accumulated one and its
     // pending end-of-turn so the new speech is judged on its own.
@@ -1004,8 +1061,12 @@ class AtlasLogic extends DCLogic {
     this.agents.forEach((a, i) => {
       let base = this.primaryT === i ? 1 : (this.engagedT.indexOf(i) >= 0 ? 0.6 : 0);
       if (this.mode === 'specialist' && a._helpUntil && this.clock < a._helpUntil) base = Math.max(base, 0.4);
+      // During a real handoff, the backend's sequence is the source of truth:
+      // exactly one specialist is active and the rest rest, whatever the local
+      // phase machine thinks. This is what makes "one at a time" honest.
+      if (this._choreoActive) base = (i === this._activeSpecialist) ? 1 : 0.1;
       // a specialist only wakes once Atlas has reached out to it (sequenced selection)
-      const target = (base > 0 && this.clock < a.selReadyAt) ? 0 : base;
+      const target = (base > 0 && (this._choreoActive || this.clock >= a.selReadyAt)) ? base : 0;
       // critically-weighted spring — bodies with mass settle into place, slight overshoot
       a.actVel += ((target - a.act) * 70 - a.actVel * 16) * dt;
       a.act += a.actVel * dt;
@@ -1352,7 +1413,8 @@ class AtlasLogic extends DCLogic {
         : REST_CALM) * speakingRecess;
       // Identity comparison, not index: this loop iterates values
       // (`for (const a of this.agents)`) and has no index in scope.
-      const isLead = this.primaryT != null && this.agents[this.primaryT] === a;
+      const isLead = this._choreoActive ? (this._activeSpecialist === i)
+        : (this.primaryT != null && this.agents[this.primaryT] === a);
       // Eased so the lift arrives with the agent's own activation rather than
       // snapping the instant the plan changes.
       const leadLift = isLead ? 1 + 0.40 * Math.min(1, a.act) : 1;
@@ -1369,6 +1431,47 @@ class AtlasLogic extends DCLogic {
       if (a.hoverAmt > 0.01) bright *= 1 + 0.4 * a.hoverAmt;                                         // hover preview
       this.drawPhenomenon(ctx, a, { x: dx, y: dy, ang: pos.ang }, bright, on, leadScale);
     }
+
+    // ---- Handoff beams: light travelling between specialists ----
+    // A bright copper pulse with a fading trail, from the previous focus (or
+    // Atlas's centre) to the next active specialist. Same palette as everything
+    // else; the only new motion is the travelling point.
+    if (this._beams && this._beams.length) {
+      const posOf = (ref) => ref === 'center'
+        ? { x: this.cx, y: this.cy }
+        : (this.agents[ref] ? { x: this.agents[ref]._x, y: this.agents[ref]._y } : null);
+      this._beams = this._beams.filter((b) => {
+        const A = posOf(b.from), B = posOf(b.to);
+        const k = (this.clock - b.t0) / b.dur;
+        if (!A || !B || A.x == null || B.x == null || k >= 1) return k < 1 && A && B;
+        const ease = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+        const hx = A.x + (B.x - A.x) * ease, hy = A.y + (B.y - A.y) * ease;
+        // fading trail behind the head
+        for (let t = 0; t < 6; t++) {
+          const tk = Math.max(0, ease - t * 0.05);
+          const tx = A.x + (B.x - A.x) * tk, ty = A.y + (B.y - A.y) * tk;
+          const al = (1 - t / 6) * 0.5 * Math.sin(Math.min(1, k) * Math.PI);
+          ctx.beginPath();
+          ctx.fillStyle = `rgba(226,168,116,${al})`;
+          ctx.arc(tx, ty, 2.6 - t * 0.3, 0, Math.PI * 2); ctx.fill();
+        }
+        // bright head with glow
+        const glow = ctx.createRadialGradient(hx, hy, 0, hx, hy, 14);
+        glow.addColorStop(0, 'rgba(246,228,208,0.9)');
+        glow.addColorStop(0.4, 'rgba(226,168,116,0.5)');
+        glow.addColorStop(1, 'rgba(200,138,75,0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath(); ctx.arc(hx, hy, 14, 0, Math.PI * 2); ctx.fill();
+        return true;
+      });
+    }
+
+    // ---- Active-specialist status line (cycles while they work) ----
+    if (this._choreoActive && this._activeStatuses && this.clock >= (this._statusNextAt || 0)) {
+      this._statusIdx = ((this._statusIdx || 0) + 1) % this._activeStatuses.length;
+      this._statusNextAt = this.clock + 1.5;
+    }
+    this.updateStatusReadout();
 
     // ---- Collaboration + energy flow ----
     const pname = this.PHASES[this.phaseIdx].name;
@@ -1621,7 +1724,7 @@ class AtlasLogic extends DCLogic {
         // Names stay readable at rest — a first-time viewer should recognise a
         // named executive team within a second of opening the app. While work
         // runs, collaborators dim but never disappear; only the lead lifts.
-        const isLead = this.primaryT === i;
+        const isLead = this._choreoActive ? (this._activeSpecialist === i) : (this.primaryT === i);
         const base = engagedAny ? (0.34 + 0.56 * a.act) : 0.46;
         const op = Math.max(isLead ? Math.min(1, base + 0.24) : base,
                             0.4 + 0.55 * a.hoverAmt);
@@ -1676,6 +1779,7 @@ class AtlasLogic extends DCLogic {
       canvasRef: ref('canvasRef'),
       agentLayer: ref('agentLayer'),
       atlasCaption: ref('atlasCaption'), capA: ref('capA'), capB: ref('capB'),
+      statusWrap: ref('statusWrap'), statusName: ref('statusName'), statusLine: ref('statusLine'),
       healthDot: ref('healthDot'), stateLabelEl: ref('stateLabelEl'),
       panelRef: ref('panelRef'),
       // pName/pRole/pObj/pReason/pConfNum/pConfBar/pOut are gone: Contextual
@@ -1797,6 +1901,13 @@ AtlasLogic.prototype.view = function(rv, setRef){
           ))}
         </div>
       )}
+
+      {/*ACTIVE SPECIALIST STATUS — fades in only while a specialist works.
+         The name + role, then the cycling human status line, in CinemaAI's type.*/}
+      <div ref={el=>setRef('statusWrap', el)} style={{position:"absolute",left:"50%",top:"22%",transform:"translateX(-50%)",textAlign:"center",pointerEvents:"none",zIndex:"5",opacity:"0",transition:"opacity .6s ease"}}>
+        <div ref={el=>setRef('statusName', el)} style={{fontFamily:"'IBM Plex Mono', monospace",fontSize:"10px",letterSpacing:"3px",color:"#c98a4b",textTransform:"uppercase",marginBottom:"7px"}}></div>
+        <div ref={el=>setRef('statusLine', el)} style={{fontSize:"15px",fontWeight:"400",letterSpacing:".3px",color:"#cdc7bd"}}></div>
+      </div>
 
       {/*VOICE CONSOLE (bottom center) — the conversation surface*/}
       <div style={{position:"absolute",bottom:"44px",left:"50%",transform:"translateX(-50%)",width:"720px",display:"flex",flexDirection:"column",alignItems:"center",gap:"15px",pointerEvents:"none",zIndex:"5"}}>

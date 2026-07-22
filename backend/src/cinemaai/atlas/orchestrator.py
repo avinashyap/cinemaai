@@ -332,72 +332,85 @@ class Atlas:
                                session_id: str | None,
                                project: str | None
                                ) -> AsyncIterator[dict[str, Any]]:
-        """Produce a full, presentation-ready deliverable, section by section.
+        """Produce a deliverable through SEQUENTIAL specialist handoffs.
 
-        The arc: plan the sections, each engaged specialist writes theirs
-        (concurrently — the collaboration is real and the latency is the
-        slowest one, not the sum), Atlas frames the finished piece. Progress is
-        published to the bus so the presentation surface fills in live; Atlas's
-        spoken narration streams as tokens so the voice leads throughout.
+        Atlas acknowledges, then goes quiet: a lead is chosen, the lead's
+        genuinely-required collaborators work one at a time, Vale reviews, and
+        Atlas returns to present. During the work Atlas emits no narration lines
+        — the galaxy tells the story via specialist_active / atlas_returning
+        events, so the user watches the organisation rather than reading logs.
+        The finished deliverable is revealed only at completion.
         """
+        from .skills import load_skill  # local: skills are optional/lazy
+
         plan = self.orchestrate(utterance)
-        sections = deliverable.plan_sections(plan["engaged"])
+        trace.route = Route.LLM
+
+        # Atlas picks a LEAD (the plan's primary), and the lead pulls in only the
+        # collaborators the task needs — a different sequence per task, never a
+        # fixed chain. Vale always closes with the executive review.
+        fallback_lead = (SPECIALISTS[plan["primary"]].owner
+                         if plan["primary"] is not None else "Strategy")
+        lead_domain = deliverable.choose_lead(utterance, fallback=fallback_lead)
+        sequence = deliverable.build_sequence(lead_domain)
+        sections = deliverable.sequence_sections(sequence)
         title, subtitle = deliverable.title_for(utterance)
         work = deliverable.Deliverable(brief=utterance, title=title,
                                        subtitle=subtitle, sections=sections)
-        trace.route = Route.LLM
 
-        # ---- Planning ----------------------------------------------------
-        self._narrate(narration.received(utterance, "execution"), turn_id)
-        selected = [s.owner for s in sections]
-        self._narrate(narration.specialists_selected(
-            selected, selected[0] if selected else None), turn_id)
-        self._emit_raw({
-            "type": "atlas_deliverable_started",
-            "payload": {"title": title, "subtitle": subtitle,
-                        "brief": utterance,
-                        "sections": [{"id": s.id, "title": s.title,
-                                      "owner": s.owner, "role": s.role}
-                                     for s in sections]},
-        }, turn_id)
+        # ---- Acknowledge, then go quiet ----------------------------------
+        # Spoken instantly (templated, real lead name). After this, Atlas is
+        # silent until he returns with the finished work.
+        ack = deliverable.spoken_intro(sections)
+        for token in _word_stream(ack):
+            yield {"type": "token", "token": token}
         yield {"type": "plan", "plan": _plan_wire(plan)}
 
-        # Spoken intro the instant work begins — templated, real names, no
-        # model latency in front of the first word.
-        intro = deliverable.spoken_intro(sections)
-        for token in _word_stream(intro):
-            yield {"type": "token", "token": token}
+        # ---- Collaboration: one specialist at a time ---------------------
+        prev_owner: str | None = None
+        for pos, section in enumerate(sections):
+            # The handoff: light travels from the previous specialist (or Atlas)
+            # to this one, who becomes the sole active focus. The frontend cycles
+            # the status lines while the real work runs.
+            self._emit_raw({
+                "type": "atlas_specialist_active",
+                "payload": {
+                    "owner": section.owner, "role": section.role,
+                    "domain": section.domain, "title": section.title,
+                    "from": prev_owner, "index": pos, "total": len(sections),
+                    "isReview": section.is_review,
+                    "statuses": deliverable.status_lines_for(section.domain),
+                },
+            }, turn_id)
 
-        # ---- Collaboration: every section, concurrently ------------------
-        from .skills import load_skill  # local: skills are optional/lazy
+            if section.is_review:
+                request = deliverable.compose_review_prompt(utterance, sections)
+            else:
+                idx = OWNER_IDX.get(section.domain)
+                skill = load_skill(section.domain) if idx is not None else None
+                request = deliverable.compose_section_prompt(
+                    section, utterance, skill=skill)
 
-        async def build(section: deliverable.Section) -> None:
-            idx = OWNER_IDX.get(section.domain)
-            skill = load_skill(section.domain) if idx is not None else None
-            request = deliverable.compose_section_prompt(
-                section, utterance, skill=skill)
             body = ""
             try:
                 async for token in self.stream_fn(request):
                     body += token
-            except Exception:  # noqa: BLE001 — one section must not fail the whole
+            except Exception:  # noqa: BLE001 — one section must never sink the whole
                 log.exception("deliverable: section %s failed", section.owner)
             body = body.strip()
             if not body:
-                body = deliverable.section_fallback(section)
+                body = (deliverable.review_fallback(sections) if section.is_review
+                        else deliverable.section_fallback(section))
                 section.fallback = True
             section.body = body
             trace.llm_calls += 1
-            self._narrate(narration.section_done(section.owner, section.title),
-                          turn_id)
-            self._emit_raw({"type": "atlas_deliverable_section",
-                            "payload": {**section.to_dict()}}, turn_id)
+            prev_owner = section.owner
 
-        import asyncio
-        await asyncio.gather(*(build(s) for s in sections))
+        # ---- Atlas returns -----------------------------------------------
+        # The pulse comes home; Atlas becomes the focus again and only now speaks.
+        self._emit_raw({"type": "atlas_returning",
+                        "payload": {"from": prev_owner}}, turn_id)
 
-        # ---- Review: Atlas frames the finished work ----------------------
-        self._narrate(narration.reviewing(), turn_id)
         summary = ""
         try:
             async for token in self.stream_fn(
@@ -410,24 +423,22 @@ class Atlas:
         work.summary = summary
         trace.llm_calls += 1
 
-        # Speak the closing.
-        for token in _word_stream(" " + summary):
+        for token in _word_stream(summary):
             yield {"type": "token", "token": token}
 
-        # ---- Presentation ------------------------------------------------
+        # ---- Presentation: revealed only now, in full --------------------
         self._emit_raw({"type": "atlas_deliverable_complete",
-                        "payload": {"summary": summary}}, turn_id)
-        self._narrate(narration.complete(
-            "llm", trace.llm_calls, 0, trace.elapsed_ms), turn_id)
+                        "payload": {"deliverable": work.to_dict()}}, turn_id)
 
-        await self._remember(utterance, f"{intro} {summary}", plan,
+        await self._remember(utterance, f"{ack} {summary}", plan,
                              session_id=session_id, project=project)
 
-        spoken = f"{intro} {summary}"
-        yield {"type": "done", "full": spoken, "route": Route.LLM.value,
+        yield {"type": "done", "full": f"{ack} {summary}",
+               "route": Route.LLM.value,
                "deliverable": work.to_dict(), "trace": trace.to_dict()}
-        log.info("atlas deliverable %s (%s sections) %s",
-                 title, len(sections), trace.summary())
+        log.info("atlas deliverable '%s' lead=%s seq=%s %s",
+                 title, lead_domain, "→".join(s.owner for s in sections),
+                 trace.summary())
 
     def _emit_raw(self, event: dict, turn_id: str | None = None) -> None:
         """Publish a pre-formed bus event (deliverable events carry no `line`)."""
