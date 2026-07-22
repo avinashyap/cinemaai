@@ -376,6 +376,14 @@ class AtlasLogic extends DCLogic {
     this._recBackoff = this._recBackoff || 400;
     if (!this._recRunning) this.startRecognition();
     if (!this.voiceActive && !this._micRequesting) this.startMicMeter();
+    // A context created without an active gesture (the mount-time auto-wake)
+    // starts suspended. Every later real gesture — which is exactly when this
+    // is called from the window pointerdown/keydown listener — is a fresh
+    // chance to resume it properly. Calling resume() on an already-running
+    // context is a harmless no-op.
+    if (this._micAC && this._micAC.state === 'suspended') {
+      this._micAC.resume().catch(() => {});
+    }
   }
 
   startRecognition() {
@@ -413,6 +421,15 @@ class AtlasLogic extends DCLogic {
       this.voiceActive = true;   // full-duplex voice is live
       this._micStream = stream;   // retained so tracks can be released on unmount
       const ac = new (window.AudioContext || window.webkitAudioContext)();
+      // Chrome's autoplay policy suspends a newly-created AudioContext unless it
+      // was constructed inside an active user gesture. getUserMedia() resolving
+      // is asynchronous, so by the time this .then() runs the gesture that
+      // triggered ensureVoice() has typically already expired — the context is
+      // then born suspended and the level meter silently reads zero forever.
+      // resume() is safe to call even when not suspended, and this also means
+      // the meter recovers on its own the next time any gesture fires
+      // ensureVoice() again (idempotent — see ensureVoice).
+      if (ac.state === 'suspended') { ac.resume().catch(() => {}); }
       const src = ac.createMediaStreamSource(stream);
       const an = ac.createAnalyser(); an.fftSize = 512;
       src.connect(an);
