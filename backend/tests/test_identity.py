@@ -35,6 +35,8 @@ SPECIFIED = [
     "What problems can your team solve?",
     "What is your personality?",
     "What is your mission?",
+    "What is your role?",
+    "What are your roles?",
 ]
 
 

@@ -97,9 +97,19 @@ _AMBIGUOUS_ANALYSIS = (
 #: First-person and deictic markers meaning "our own work". Their presence turns
 #: an ambiguous analysis verb into strategy about this studio's business rather
 #: than a general explanation of a concept.
+#:
+#: Every entry is padded on BOTH sides (" our ", not "our "). classify() checks
+#: these against padded(lowered) — the whole utterance wrapped in leading/
+#: trailing spaces — so a leading-padded entry alone already matches a word
+#: anywhere, including at the very start of the sentence. A one-sided entry
+#: like "our " (no leading space) matches as an unanchored SUFFIX instead: it
+#: found "our " inside "y-OUR- roles", so "what are your roles" was scored as
+#: analysis of "our own work" and misrouted to REASONING/EXECUTION instead of
+#: being answered directly. The fix is to keep only symmetrically-padded
+#: entries — never add one back without both spaces.
 _OWNERSHIP = (
-    " our ", " our-", "our ", " we ", "we ", " us ", " my ", "my ", " mine ",
-    " this ", "this ", " these ", "these ", " that ", " the client",
+    " our ", " our-", " we ", " us ", " my ", " mine ",
+    " this ", " these ", " that ", " the client",
     " the account", " the campaign", " the brand", " the film",
     " the launch", " the project", " the deck", " the proposal",
     " the treatment", " the pitch", " the spot", " aurora",

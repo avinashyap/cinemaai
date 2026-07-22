@@ -176,7 +176,9 @@ def _specialist_line(s: SpecialistIdentity) -> str:
 
 _IDENTITY_Q = re.compile(
     r"\b(who are you|what are you|who is atlas|what is atlas|"
-    r"introduce yourself|tell me about yourself)\b", re.I)
+    r"introduce yourself|tell me about yourself|"
+    r"what.?s your role|what is your role|what are your roles|"
+    r"what.?s your job|what is your job)\b", re.I)
 _PERSONALITY_Q = re.compile(
     r"\b(your personality|what.s your personality|what are you like|"
     r"how would you describe yourself|are you (a )?robot)\b", re.I)

@@ -88,6 +88,23 @@ def test_knowledge_and_reasoning_are_separated_by_ownership_not_verb():
         "explain why our campaign underperformed").mode is Mode.REASONING
 
 
+def test_your_is_never_mistaken_for_our_the_ownership_substring_bug():
+    """Regression: "your" contains the literal substring "our" (y-OUR-),
+    and the ownership list used to include unpadded needles like "our "
+    with no leading space. Those match as an unanchored suffix, so "what
+    are your roles" scored as analysis of "our own work" via "our " being
+    found inside "your ", and was misrouted to REASONING/EXECUTION -
+    Atlas launched a full campaign instead of answering the question.
+    Reported live as "Atlas is not responding to... what are your roles".
+    """
+    for utterance in ("what are your roles", "what is your role",
+                      "what's your role", "explain your process",
+                      "what is your mission", "tell me about your approach"):
+        intent = classify_intent(utterance)
+        assert intent.mode is not Mode.EXECUTION, (
+            f"{utterance!r} was misrouted to EXECUTION by the your/our bug")
+
+
 def test_a_bare_question_never_summons_the_team():
     """Mission Control must never appear just because a question was asked."""
     for utterance in ("what is a storyboard?", "how does streaming work?",
