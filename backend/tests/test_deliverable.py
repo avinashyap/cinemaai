@@ -30,11 +30,16 @@ async def collect(gen) -> list[dict]:
 
 @pytest.fixture
 def captured(tmp_path):
+    """This file pins the legacy single-turn deliverable engine
+    (`_run_deliverable`), which Phase 6 keeps intact but no longer calls by
+    default — the agency workflow (test_agency.py) is the default path now.
+    """
     events: list[dict] = []
     atlas = Atlas(MemoryManager(tmp_path),
                   stream_fn=stream_of("real section content here that is long "
                                       "enough to be a section"),
                   emit=events.append)
+    atlas.use_agency_workflow = False
     return atlas, events
 
 
@@ -164,6 +169,7 @@ async def test_one_failed_section_never_sinks_the_deliverable(tmp_path):
         yield "a solid section that came through fine"
 
     atlas = Atlas(MemoryManager(tmp_path), stream_fn=flaky, emit=lambda _e: None)
+    atlas.use_agency_workflow = False
     events = await collect(atlas.run_turn("Build a campaign and a film"))
 
     d = events[-1]["deliverable"]
@@ -196,6 +202,7 @@ async def test_deliverables_can_be_disabled(tmp_path):
     """The flag routes execution back to the single-paragraph synthesis."""
     atlas = Atlas(MemoryManager(tmp_path),
                   stream_fn=stream_of("one paragraph answer"))
+    atlas.use_agency_workflow = False
     atlas.produce_deliverables = False
     events = await collect(atlas.run_turn("Create a campaign"))
 

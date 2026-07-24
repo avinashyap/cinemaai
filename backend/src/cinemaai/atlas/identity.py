@@ -219,6 +219,22 @@ _DOMAIN_LEAD_Q = re.compile(
     r"\bwho (leads|runs|handles|owns|does|is (in charge of|responsible for)|"
     r"heads( up)?)\b", re.I)
 
+# Software-engineering asks — unambiguously outside CinemaAI's actual domain
+# (creative/advertising work), NOT the same as the "build a campaign" /
+# "write a script for the launch film" phrasing legitimate briefs use, so this
+# is deliberately narrow: it requires a software-specific noun (code, a bug,
+# an algorithm, a database query, a named programming language), never the
+# bare verb alone. Without this, "build me code" hit the "build" execution
+# verb and Atlas cheerfully opened a creative-agency project for it instead
+# of recognizing the request was never something CinemaAI does.
+_OUT_OF_DOMAIN_CODE_Q = re.compile(
+    r"\b(write|build|create|make|generate|develop|fix|debug)\b"
+    r"(?:(?!\b(campaign|concept|film|advert|commercial|script for|treatment|"
+    r"brand|launch)\b).){0,25}?"
+    r"\b(code|(a|this|the) bug|an algorithm|a function|an api|a database|"
+    r"source code|software|(python|javascript|typescript|java|sql|html|css)"
+    r"\b.{0,10}(script|program|function|code|query))\b", re.I)
+
 
 def _name_in(text: str) -> SpecialistIdentity | None:
     for name, spec in _BY_NAME.items():
@@ -244,6 +260,15 @@ def resolve(utterance: str) -> IdentityAnswer | None:
     if not raw:
         return None
     text = raw.lower()
+
+    if _OUT_OF_DOMAIN_CODE_Q.search(text):
+        return IdentityAnswer(
+            text=("That's outside what I do — I run creative and "
+                  "advertising work for CinemaAI: strategy, concept, "
+                  "production and growth. I don't write software. Bring me "
+                  "a brand, a launch, or a piece of creative work and I'll "
+                  "get the team on it."),
+            topic="out_of_domain")
 
     # A specialist named with an identity opener — most specific, check first.
     spec = _name_in(text)

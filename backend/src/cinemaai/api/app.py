@@ -27,13 +27,19 @@ from typing import Any
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 
+import re
+
 from . import __version__
 from ..atlas import Atlas
 from ..atlas.orchestrator import _plan_wire
+from .email_sender import EmailSendError, send_deliverable_email
 from .events import event_bus
 from .llm_providers import PROVIDERS, ProviderError
 from .memory_store import memory_store
+from .pdf_export import build_project_pdf
 from .settings import settings
+
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 log = logging.getLogger("cinemaai.api")
 
@@ -371,6 +377,7 @@ async def atlas_turn(request: Request) -> Response:
                     session_id=payload.get("sessionId"),
                     project=payload.get("project"),
                     allow_memory_answer=payload.get("allowMemoryAnswer", True),
+                    project_action=payload.get("projectAction"),
             ):
                 kind = event.get("type")
                 if kind == "token":
@@ -390,6 +397,10 @@ async def atlas_turn(request: Request) -> Response:
                     # done frame; the client ignores the key when absent.
                     if event.get("deliverable"):
                         frame["deliverable"] = event["deliverable"]
+                    # The Phase 6 agency workflow carries its project state
+                    # (discovery/concept/production/etc.) the same way.
+                    if event.get("project"):
+                        frame["project"] = event["project"]
                     yield _frame(frame)
         except Exception as exc:  # noqa: BLE001
             log.exception("atlas turn failed")
@@ -397,6 +408,94 @@ async def atlas_turn(request: Request) -> Response:
 
     return StreamingResponse(generate(), media_type="text/event-stream",
                              headers=SSE_HEADERS)
+
+
+def _pdf_filename(title: str) -> str:
+    safe = re.sub(r"[^\w\- ]+", "", title or "CinemaAI Deliverable").strip() or "CinemaAI Deliverable"
+    return re.sub(r"\s+", "-", safe)[:80] + ".pdf"
+
+
+@app.post("/api/project/deliverable/pdf")
+async def project_deliverable_pdf(request: Request) -> Response:
+    """The current project (any stage — strategy/concept before approval,
+    or the full package after delivery) as a downloadable PDF.
+
+    Renders whatever the project has so far; nothing here depends on the
+    project being finished, since the user asked to receive strategy and
+    concept content even before approving it.
+    """
+    try:
+        payload = await request.json()
+    except (json.JSONDecodeError, ValueError):
+        return Response(content="bad json", status_code=400)
+
+    session_id = payload.get("sessionId")
+    project = atlas.projects.get(session_id)
+    if project is None:
+        return JSONResponse({"error": "No project found for this session."},
+                            status_code=404)
+
+    project_dict = project.to_dict()
+    pdf_bytes = build_project_pdf(project_dict)
+    filename = _pdf_filename(project_dict.get("title"))
+    return Response(
+        content=pdf_bytes, media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
+@app.post("/api/project/deliverable/email")
+async def project_deliverable_email(request: Request) -> Response:
+    """Email the deliverable PDF to an address the user enters.
+
+    Never fails hard: if SMTP isn't configured (the common case with no
+    credentials set) or the send itself fails, this returns `sent: false`
+    with a plain-language reason so the client can fall back to the direct
+    download rather than showing a raw error.
+    """
+    try:
+        payload = await request.json()
+    except (json.JSONDecodeError, ValueError):
+        return Response(content="bad json", status_code=400)
+
+    session_id = payload.get("sessionId")
+    email = (payload.get("email") or "").strip()
+    if not _EMAIL_RE.match(email):
+        return JSONResponse({"sent": False, "reason": "That doesn't look like a valid email address."},
+                            status_code=400)
+
+    project = atlas.projects.get(session_id)
+    if project is None:
+        return JSONResponse({"sent": False, "reason": "No project found for this session."},
+                            status_code=404)
+
+    project_dict = project.to_dict()
+    pdf_bytes = build_project_pdf(project_dict)
+    filename = _pdf_filename(project_dict.get("title"))
+    title = project_dict.get("title") or "your CinemaAI project"
+
+    if not settings.smtp_configured:
+        log.info("deliverable email requested for %s but SMTP is not configured", email)
+        return JSONResponse({
+            "sent": False,
+            "reason": "Email delivery isn't configured on this server yet — download the PDF directly instead.",
+        })
+
+    try:
+        send_deliverable_email(
+            to_email=email,
+            subject=f"Your CinemaAI deliverable — {title}",
+            body=(f"Hi,\n\nAttached is the CinemaAI deliverable for \"{title}\", "
+                  f"directed by Atlas.\n\n— CinemaAI"),
+            pdf_bytes=pdf_bytes, filename=filename,
+        )
+    except EmailSendError as exc:
+        log.warning("deliverable email send failed: %s", exc)
+        return JSONResponse({
+            "sent": False,
+            "reason": "Couldn't send the email right now — download the PDF directly instead.",
+        })
+
+    return JSONResponse({"sent": True})
 
 
 @app.get("/api/memory/stats")

@@ -9,9 +9,23 @@ import { createExecutive } from './executive.js';
 import { createAtlasEngine, EVENT_TYPES } from './engine.js';
 import { preloadSkills } from './skills/index.js';
 import { MemoryClient } from './memory/MemoryClient.js';
-import { emitOrchestrationEvent, subscribeOrchestrationEvents, getConnectionState } from './orchestration/bridge.js';
+import { emitOrchestrationEvent, subscribeOrchestrationEvents, getConnectionState, dispatchLocalOrchestrationEvent } from './orchestration/bridge.js';
 import { createSessionRecorder } from './orchestration/recorder.js';
+import { getSessionId } from './session.js';
+import MissionBriefModal from './MissionBriefModal.jsx';
+import { TextInputProvider } from './input/TextInputProvider.js';
 import { log } from './log.js';
+
+// Input method feature flag. The default experience is text-first (the Mission
+// Brief modal): live microphone listening, VAD, speech recognition,
+// transcription, end-of-turn detection and the permission prompt are all OFF
+// unless VITE_VOICE_INPUT=on. The voice pipeline below is not deleted — it is
+// gated at ensureVoice() and at mount, ready to be restored by flipping this
+// flag. Everything AFTER a request enters endOfTurn() is identical either way.
+const VOICE_INPUT_ENABLED = (() => {
+  const env = (typeof import.meta !== 'undefined' && import.meta.env) || {};
+  return (env.VITE_VOICE_INPUT || 'off').trim().toLowerCase() === 'on';
+})();
 
 // Memoized per-executive label: static identity (name/role) only ever needs to paint
 // once — all dynamic state (act/state/workload) is written directly to these nodes via
@@ -86,7 +100,6 @@ class AtlasLogic extends DCLogic {
     this.agents.forEach((a, i) => { a.act = 0; a.actVel = 0; a.jitter = 0; a.ack = 0; a.confNow = null; a.seed = i * 1.7; a._reached = true; a.selReadyAt = 0; a.confStartAt = 0; a.hoverAmt = 0; a._helpUntil = 0; a.state = 'idle'; });
     this.reaches = []; this.calmPulses = []; this.tension = null; this.nextTension = 0; this.bloom = null; this.bloomK = null;
     this.mode = 'org'; this.specialist = null; this.hovered = null; this.nextInternal = 0;
-    this.timelineOpen = false;
     this.debugOpen = false;
     this.debugLog = [];   // bounded mirror of engine.getHistory(), for the dev overlay only
     // Single subscription to the engine — the ONE authoritative source of orchestration
@@ -94,7 +107,6 @@ class AtlasLogic extends DCLogic {
     // engine events to the server bridge and to the DOM (rendering-only interpolation).
     this._unsubEngine = this.engine.on((evt) => this.handleEngineEvent(evt));
     this.recorder = createSessionRecorder(this.engine);   // records everything; no playback UI yet
-    this.timelineStages = this.engine.getTimeline().map(s => ({ ...s, owner: s.ownerIdx != null ? SPECIALISTS[s.ownerIdx].name : 'Atlas' }));
     // Real backend orchestration events feed the contextual panel's reasoning
     // stream. Conversation and Knowledge modes publish nothing, so the panel
     // never opens for them — the Mission Control rule enforces itself at the
@@ -155,15 +167,30 @@ class AtlasLogic extends DCLogic {
     // later load comes up live. ensureVoice() is safe to call twice, and any
     // failure leaves the click path exactly as it was.
     this.setPhase(1);   // Listening, not Sleep
-    this._autoWakeT = setTimeout(() => { try { this.ensureVoice(); } catch (_) {} }, 0);
-    // Safety net for the microphone gesture requirement: the auto-wake above is
-    // best-effort (browsers block getUserMedia without a user gesture on a fresh
-    // origin), so the FIRST interaction anywhere — click or key — grants the mic.
-    // ensureVoice is idempotent and retryable, so this simply guarantees a
-    // gesture reaches it even if the user never clicks the stage itself.
-    this._gestureWake = () => { try { this.ensureVoice(); } catch (_) {} };
-    window.addEventListener('pointerdown', this._gestureWake);
-    window.addEventListener('keydown', this._gestureWake);
+    // Voice input is opt-in (VITE_VOICE_INPUT=on). With it OFF — the default,
+    // text-first experience — the microphone auto-wake and the gesture-driven
+    // permission grant never run, so no getUserMedia call and no permission
+    // prompt is ever issued. Atlas's spoken OUTPUT is unaffected.
+    if (VOICE_INPUT_ENABLED) {
+      this._autoWakeT = setTimeout(() => { try { this.ensureVoice(); } catch (_) {} }, 0);
+      // Safety net for the microphone gesture requirement: the auto-wake above is
+      // best-effort (browsers block getUserMedia without a user gesture on a fresh
+      // origin), so the FIRST interaction anywhere — click or key — grants the mic.
+      // ensureVoice is idempotent and retryable, so this simply guarantees a
+      // gesture reaches it even if the user never clicks the stage itself.
+      this._gestureWake = () => { try { this.ensureVoice(); } catch (_) {} };
+      window.addEventListener('pointerdown', this._gestureWake);
+      window.addEventListener('keydown', this._gestureWake);
+    }
+
+    // Text-first input. The provider owns the Mission Brief modal's open state
+    // and hands the submitted brief to the UNCHANGED Atlas runtime via
+    // endOfTurn() — the exact entry that speech transcription used to feed.
+    this.missionModalOpen = false;
+    this._input = new TextInputProvider({
+      onSubmit: (text) => this._runMission(text),
+      onOpenChange: (open) => { this.missionModalOpen = open; this.forceUpdate(); },
+    });
     this._resize = () => this.resize();
     window.addEventListener('resize', this._resize);
     this.resize();
@@ -217,10 +244,6 @@ class AtlasLogic extends DCLogic {
     if (this.recorder) { this.recorder.stop(); this.recorder = null; }
   }
 
-  refreshTimeline() {
-    this.forceUpdate();
-  }
-
   // Physics-only: how strongly the ring animates a given executive. Business state
   // (idle/thinking/researching/...) is authoritative in the engine (see engine.js
   // stateForExec) — this is purely the interpolation target for the canvas, not a
@@ -257,9 +280,10 @@ class AtlasLogic extends DCLogic {
       const a = this.agents.find(x => x.name === evt.payload.name);
       if (a) a.workload = evt.payload.progress;
     }
-    if (evt.type === EVENT_TYPES.TIMELINE_UPDATED) {
-      this.timelineStages = evt.payload.timeline.map(s => ({ ...s, owner: s.ownerIdx != null ? SPECIALISTS[s.ownerIdx].name : 'Atlas' }));
-    }
+    // The Mission Timeline panel is gone (replaced by ProjectWorkspace, which
+    // subscribes to the orchestration bus independently). AtlasOS no longer
+    // needs to re-render on TIMELINE_UPDATED itself — only the dev overlay
+    // (Ctrl+Shift+D) still reads timeline data, straight from the engine.
     if (this.debugOpen) this.forceUpdate();
   }
 
@@ -269,9 +293,16 @@ class AtlasLogic extends DCLogic {
     const name = this.PHASES[idx].name;
     if (name !== 'Listening') this.liveTranscript = '';
     if (name === 'Listening') {
-      // the user speaks — Atlas runs the orchestration engine on the new intent
-      if (this.engine) {
+      // Idle "demo mission" utterances (nextMission) used to stream into the
+      // caption to hint what you could say by voice. In the text-first
+      // experience the Mission Brief modal's placeholder does that, so an idle
+      // demo just looks like phantom input popping up ("Should we take this
+      // $30k project…"). Skip it unless voice input is enabled; a real turn
+      // still sets this.plan from the actual utterance in endOfTurn().
+      if (this.engine && VOICE_INPUT_ENABLED) {
         this.plan = this.engine.orchestrate(this.engine.nextMission(), { remember: false });
+      } else {
+        this.plan = null;
       }
       this.engagedT = []; this.primaryT = null;
     } else if (name === 'Understanding') {   // Atlas chooses specialists, one by one
@@ -370,6 +401,11 @@ class AtlasLogic extends DCLogic {
   // whatever isn't yet live, so the auto-wake is best-effort and the user's first
   // interaction reliably starts listening.
   ensureVoice() {
+    // Master gate: with voice input disabled (the default), this is the single
+    // point that keeps the entire mic/recognition/VAD pipeline dormant, even if
+    // a stage or specialist click still calls through. No getUserMedia, no
+    // permission prompt, no continuous listening.
+    if (!VOICE_INPUT_ENABLED) return;
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) { this.voiceActive = false; return; }
     this._voiceWanted = true;
@@ -613,6 +649,25 @@ class AtlasLogic extends DCLogic {
     this.setPhase(1);   // Listening
   }
 
+  // ---- Mission Brief entry (text-first) --------------------------------
+  // Open / close the Mission Brief modal through the input provider.
+  onOpenMission() { if (this._input) this._input.start(); }
+  onMissionCancel() { if (this._input) this._input.stop(); }
+  onMissionSubmit(text) { if (this._input) this._input.submit(text); }
+
+  // Runs a submitted brief. This is the replacement for the speech path: the
+  // text enters the SAME runtime (endOfTurn) that transcription used to feed —
+  // orchestration, agents, streaming and Atlas's spoken reply are unchanged.
+  _runMission(text) {
+    const clean = String(text || '').trim();
+    if (!clean) return;
+    // "Mission received…" — shown the instant the modal closes, before the
+    // phase machine transitions the interface into Mission Control.
+    const cap = this.refs && this.refs.capB;
+    if (cap) { cap.textContent = 'Mission received. Atlas is assembling the executive team…'; cap.style.opacity = 1; }
+    this.endOfTurn(clean);
+  }
+
   endOfTurn(utterance) {
     // Perf instrumentation: this marks the start of one response turn end-to-end.
     this._turnStart = performance.now();
@@ -708,6 +763,10 @@ class AtlasLogic extends DCLogic {
     (this._panelPromise || Promise.resolve()).then(() => (this._memoryPromise || Promise.resolve())).then(() => {
       if (turn !== this._turnId) return;
       const request = this.engine.composePrompt(plan);
+      // Stable per-tab id: AtlasProvider (backend orchestrator) uses this to
+      // resume memory and, in the Phase 6 agency workflow, to know which
+      // project (if any) this reply is about.
+      request.sessionId = this._sessionId || (this._sessionId = getSessionId());
     const flushReq = (final) => {
       if (turn !== this._turnId) return;
       let m;
@@ -729,17 +788,29 @@ class AtlasLogic extends DCLogic {
         if (!this._firstTokenMarked) { this._firstTokenMarked = true; log.info('stage.first_token_received', { ms: Math.round(performance.now() - this._turnStart) }); }
         this._reqBuf += t; flushReq(false);
       },
-      onDone: () => {
+      onDone: (_text, meta) => {
         log.info('stage.stream_completed', { turn });
         flushReq(true);
         // Persist this turn to the filesystem memory store — fire-and-forget, never blocks
         // speech/response. Executives credited so future "find where Mercer discussed X"
         // queries work.
         MemoryClient.save({
-          sessionId: this._sessionId || (this._sessionId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`),
+          sessionId: this._sessionId || (this._sessionId = getSessionId()),
           userText: plan.userText, atlasText: this._reqSentences.length ? this._reqSentences.join(' ') : plan.atlas,
           executives: (plan.domains || []).map((o) => { const i = SPECIALISTS.findIndex(s => s.owner === o); return i >= 0 ? SPECIALISTS[i].name : o; }),
         });
+        // ROOT-CAUSE FIX: the project payload already arrived reliably right
+        // here, on the same per-request stream as the reply text. Deliver it
+        // straight to ProjectWorkspace instead of relying solely on the
+        // separate orchestration SSE stream, which has no replay — if that
+        // connection was down or mid-reconnect (e.g. after a backend
+        // restart) when the backend published its own copy, the workspace
+        // would otherwise never learn the project was ready for approval.
+        if (meta && meta.project) {
+          const evtType = meta.project.stage === 'delivered'
+            ? 'atlas_project_delivered' : 'atlas_project_awaiting_approval';
+          dispatchLocalOrchestrationEvent(evtType, { project: meta.project });
+        }
       },
       onError: (e) => { if (turn === this._turnId) log.error('llm.stream_failed', { turn, message: e && e.message, code: e && e.code }); },
     }).catch((e) => {
@@ -1034,7 +1105,12 @@ class AtlasLogic extends DCLogic {
         // runs in the pure visual showcase (no mic granted), where there is no
         // real conversation to interrupt.
         const midUtterance = this.voiceActive && !!this.liveTranscript;
-        if (this.voiceActive) {
+        if (!VOICE_INPUT_ENABLED) {
+          // Text-first: the app rests quietly and waits for a Mission Brief.
+          // Never auto-run hardcoded demo missions ("Should we take this $30k
+          // project…") — with voice input off, voiceActive is always false, so
+          // that idle showcase would otherwise loop forever as phantom input.
+        } else if (this.voiceActive) {
           // live and listening — do nothing; wait for genuine speech
         } else if (!midUtterance && elapsed > dur) {
           if (!this.plan && this.engine) this.plan = this.engine.orchestrate(this.engine.nextMission(), { remember: false });
@@ -1168,23 +1244,39 @@ class AtlasLogic extends DCLogic {
   updateVoiceDOM(name, elapsed, dur) {
     const r = this.refs;
     const bar = r.voiceBar, sp = r.voiceSpeaker, tx = r.voiceText;
-    let speaker = '', text = '', barOp = 0.4, spColor = '#6b6660';
+    let speaker = '', text = '', barOp = 0.4, spColor = '#6b6660', writeText = true;
     if (name === 'Specialist') {
       speaker = 'Speaking with ' + this.agents[this.specialist].name; barOp = 0.7; spColor = '#c98a4b';
     }
-    else if (name === 'Sleep') { speaker = 'Speak naturally to Atlas'; barOp = 0.4; }
-    else if (name === 'Listening') { speaker = 'Listening'; barOp = this.voiceActive ? (0.5 + 0.5 * this.micLevel) : 1; text = this.voiceActive ? this.liveTranscript : this.streamWords((this.plan && this.plan.userText) || '', Math.min(1, elapsed / (dur * 0.8))); }
+    // Rest-state input prompts ("Speak naturally", "Listening") only make sense
+    // when the microphone is live. In the text-first experience the "Talk to
+    // Atlas" button is the resting call to action, so these stay blank.
+    else if (name === 'Sleep') { speaker = VOICE_INPUT_ENABLED ? 'Speak naturally to Atlas' : ''; barOp = 0.4; }
+    else if (name === 'Listening') { speaker = VOICE_INPUT_ENABLED ? 'Listening' : ''; barOp = this.voiceActive ? (0.5 + 0.5 * this.micLevel) : 1; text = this.voiceActive ? this.liveTranscript : this.streamWords((this.plan && this.plan.userText) || '', Math.min(1, elapsed / (dur * 0.8))); }
     else if (name === 'Understanding') { barOp = 0.55; }   // no words — the ring reorganizes
     else if (name === 'Collaborating') { barOp = 0.6; }
     else if (name === 'Validation') { barOp = 0.55; }     // the field settles as confidence lands
-    else if (name === 'Response') { speaker = 'Atlas'; barOp = 0.9; text = this.streamWords((this.plan && this.plan.atlas) || '', Math.min(1, elapsed / (dur * 0.85))); }
+    else if (name === 'Response') {
+      speaker = 'Atlas'; barOp = 0.9;
+      // Atlas's REAL answer is streamed into the caption by the speech channel
+      // (beginSpeechStream → onCaption). `plan.atlas` is only the local template
+      // synthesis ("Mercer's on it — Positioning angle…") — never the real
+      // reply in backend mode. So once a real response is streaming, let the
+      // speech caption stand; fall back to the template only as a true offline
+      // preview when nothing is actually being produced.
+      const hasRealResponse = this._streamSpokeAny || this._reqDone
+        || (this._reqSentences && this._reqSentences.length)
+        || (this._reqBuf && this._reqBuf.length);
+      if (hasRealResponse) writeText = false;
+      else text = this.streamWords((this.plan && this.plan.atlas) || '', Math.min(1, elapsed / (dur * 0.85)));
+    }
     else { barOp = 0.5; }                                   // Settling
     if (sp && sp.textContent !== speaker) sp.textContent = speaker;
     if (sp) { sp.style.opacity = speaker ? 0.8 : 0; sp.style.color = spColor; }
-    if (tx && tx.textContent !== text) tx.textContent = text;
-    if (tx) tx.style.opacity = text ? 1 : 0;
+    if (tx && writeText && tx.textContent !== text) tx.textContent = text;
+    if (tx && writeText) tx.style.opacity = text ? 1 : 0;
     // screen-reader parity in the non-voice fallback (voice path mirrors via speak())
-    if (!this.voiceActive && name === 'Response' && this._liveRegion && this._liveRegion.textContent !== text) this._liveRegion.textContent = text;
+    if (writeText && !this.voiceActive && name === 'Response' && this._liveRegion && this._liveRegion.textContent !== text) this._liveRegion.textContent = text;
     if (bar) bar.style.opacity = barOp;
   }
 
@@ -1780,9 +1872,6 @@ class AtlasLogic extends DCLogic {
     }));
     return {
       agents,
-      timeline: this.timelineStages || [],
-      timelineOpen: this.timelineOpen,
-      onToggleTimeline: () => { this.timelineOpen = !this.timelineOpen; this.forceUpdate(); },
       debugOpen: this.debugOpen,
       debugSnapshot: this.debugOpen ? {
         executives: this.engine.getExecutives(),
@@ -1806,6 +1895,12 @@ class AtlasLogic extends DCLogic {
       pLead: ref('pLead'), pStream: ref('pStream'),
       voiceBar: ref('voiceBar'), voiceSpeaker: ref('voiceSpeaker'), voiceText: ref('voiceText'),
       onStageClick: () => { this.ensureVoice(); if (this.mode === 'specialist') this.exitSpecialist(); else this.interrupt(); },
+      // Text-first Mission Brief wiring.
+      voiceInputEnabled: VOICE_INPUT_ENABLED,
+      missionModalOpen: this.missionModalOpen,
+      onOpenMission: () => this.onOpenMission(),
+      onMissionCancel: () => this.onMissionCancel(),
+      onMissionSubmit: (text) => this.onMissionSubmit(text),
     };
   }
 }
@@ -1830,7 +1925,6 @@ AtlasLogic.prototype.view = function(rv, setRef){
           <span style={{fontSize:"15px",fontWeight:"500",letterSpacing:".3px",color:"#e6e1d8"}}>{rv.missionTitle}</span>
         </div>
         <div style={{display:"flex",alignItems:"center",gap:"12px"}}>
-          <button onClick={rv.onToggleTimeline} style={{fontFamily:"'IBM Plex Mono', monospace",fontSize:"9px",letterSpacing:"2.5px",color:"#8a5a30",textTransform:"uppercase",background:"transparent",border:"1px solid rgba(184,115,51,.32)",borderRadius:"6px",padding:"6px 10px",cursor:"pointer",pointerEvents:"auto",transition:"all .3s ease"}}>Timeline</button>
           <span ref={el=>setRef('healthDot', el)} style={{width:"7px",height:"7px",borderRadius:"50%",background:"#b87333",boxShadow:"0 0 10px 1px rgba(184,115,51,.7)"}}></span>
           {/*"SYSTEM NOMINAL" was a constant — it never changed, so it carried no
              information and only competed for attention. The state word stays
@@ -1856,22 +1950,6 @@ AtlasLogic.prototype.view = function(rv, setRef){
         ))}
       </div>
     
-      {/*MISSION TIMELINE (collapsed by default, expandable from the Timeline button)*/}
-      <div style={{position:"absolute",top:"92px",right:"56px",zIndex:"7",width:"296px",maxHeight: rv.timelineOpen ? "440px" : "0px",opacity: rv.timelineOpen ? 1 : 0,overflow:"hidden",transition:"max-height .45s cubic-bezier(.2,.7,.2,1), opacity .3s ease",background:"linear-gradient(180deg, rgba(28,26,23,.86), rgba(14,12,9,.86))",border:"1px solid rgba(184,115,51,.18)",borderRadius:"14px",backdropFilter:"blur(16px)",boxShadow:"0 20px 60px -20px rgba(0,0,0,.7)",pointerEvents: rv.timelineOpen ? "auto" : "none"}}>
-        <div style={{padding:"18px 20px",display:"flex",flexDirection:"column",gap:"13px"}}>
-          <div style={{fontFamily:"'IBM Plex Mono', monospace",fontSize:"9px",letterSpacing:"4px",color:"#8a5a30",textTransform:"uppercase"}}>Mission Timeline</div>
-          {rv.timeline.map(s => (
-            <div key={s.id} style={{display:"flex",alignItems:"center",gap:"10px"}}>
-              <span style={{width:"6px",height:"6px",borderRadius:"50%",flexShrink:"0",background: s.status==='done' ? '#c98a4b' : (s.status==='active' ? '#e2be96' : 'rgba(255,255,255,.14)'),boxShadow: s.status==='active' ? '0 0 8px 1px rgba(184,115,51,.7)' : 'none'}}></span>
-              <div style={{flex:"1",display:"flex",flexDirection:"column"}}>
-                <span style={{fontSize:"12.5px",color: s.status==='pending' ? '#6b6660' : '#e6e1d8',letterSpacing:".1px"}}>{s.label}</span>
-                <span style={{fontFamily:"'IBM Plex Mono', monospace",fontSize:"9px",letterSpacing:"1.5px",color:"#7a746b",textTransform:"uppercase"}}>{s.owner}</span>
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
       {/*RIGHT CONTEXTUAL PANEL (driven by the conversation controller)*/}
       <div ref={el=>setRef('panelRef', el)} className="cai-panel-scroll" style={{position:"absolute",top:"128px",right:"56px",maxHeight:"calc(100vh - 216px)",width:"372px",zIndex:"6",display:"flex",flexDirection:"column",gap:"22px",padding:"30px 32px",overflowY:"auto",background:"linear-gradient(180deg, rgba(28,26,23,.72), rgba(14,12,9,.72))",border:"1px solid rgba(184,115,51,.16)",borderRadius:"16px",backdropFilter:"blur(18px)",boxShadow:"0 24px 70px -20px rgba(0,0,0,.7)",opacity:"0",transform:"translateX(22px)",transition:"opacity .7s cubic-bezier(.2,.7,.2,1), transform .7s cubic-bezier(.2,.7,.2,1)",pointerEvents:"none"}}>
         {/*Header. Atlas stays the subject of the sentence — "Atlas · delegating
@@ -1926,13 +2004,36 @@ AtlasLogic.prototype.view = function(rv, setRef){
         <div ref={el=>setRef('statusLine', el)} style={{fontSize:"15px",fontWeight:"400",letterSpacing:".3px",color:"#cdc7bd"}}></div>
       </div>
 
-      {/*VOICE CONSOLE (bottom center) — the conversation surface*/}
+      {/*CONVERSATION CONSOLE (bottom center) — Atlas's spoken reply is mirrored
+         here as text (voiceText). The bar + speaker label are driven by
+         updateVoiceDOM during a turn. In the text-first experience the rest
+         state shows the "Talk to Atlas" trigger instead of a listening prompt.*/}
       <div style={{position:"absolute",bottom:"44px",left:"50%",transform:"translateX(-50%)",width:"720px",display:"flex",flexDirection:"column",alignItems:"center",gap:"15px",pointerEvents:"none",zIndex:"5"}}>
         <div ref={el=>setRef('voiceBar', el)} style={{width:"220px",height:"2px",borderRadius:"2px",background:"linear-gradient(90deg, transparent, #b87333, transparent)",animation:"cai-breathe 3.4s ease-in-out infinite",transformOrigin:"center",transition:"opacity .6s ease"}}></div>
-        <div ref={el=>setRef('voiceSpeaker', el)} style={{fontFamily:"'IBM Plex Mono', monospace",fontSize:"10px",letterSpacing:"5px",color:"#6b6660",textTransform:"uppercase",minHeight:"12px",transition:"opacity .5s ease"}}>Speak naturally to Atlas</div>
+        <div ref={el=>setRef('voiceSpeaker', el)} style={{fontFamily:"'IBM Plex Mono', monospace",fontSize:"10px",letterSpacing:"5px",color:"#6b6660",textTransform:"uppercase",minHeight:"12px",transition:"opacity .5s ease"}}>{rv.voiceInputEnabled ? 'Speak naturally to Atlas' : ''}</div>
         <div ref={el=>setRef('voiceText', el)} style={{fontSize:"19px",fontWeight:"400",letterSpacing:".2px",color:"#e9e4da",textAlign:"center",lineHeight:"1.4",maxWidth:"680px",minHeight:"27px",textWrap:"balance",transition:"opacity .4s ease"}}></div>
+        {!rv.voiceInputEnabled && (
+          <div className="cai-talk-halo" style={{pointerEvents:"auto",marginTop:"10px",position:"relative",display:"inline-flex"}}>
+            <button
+              onClick={rv.onOpenMission}
+              className="cai-talk-btn"
+              style={{position:"relative",fontFamily:"'IBM Plex Mono', monospace",fontSize:"11px",letterSpacing:"3px",textTransform:"uppercase",fontWeight:"600",color:"#1a1310",border:"none",borderRadius:"14px",padding:"15px 34px",cursor:"pointer"}}
+            >
+              <span className="cai-talk-dot" />
+              Talk to Atlas
+            </button>
+          </div>
+        )}
       </div>
-    
+
+      {/*MISSION BRIEF MODAL — the text-first input surface. Its submitted text
+         enters the exact same runtime (endOfTurn) that speech used to feed.*/}
+      <MissionBriefModal
+        open={rv.missionModalOpen}
+        onSubmit={rv.onMissionSubmit}
+        onCancel={rv.onMissionCancel}
+      />
+
     </div>
   );
 };

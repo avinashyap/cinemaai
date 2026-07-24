@@ -40,10 +40,12 @@ export class BrowserSpeechProvider extends SpeechProvider {
     const env = (typeof import.meta !== 'undefined' && import.meta.env) || {};
     const lang = env.VITE_ATLAS_VOICE_LANG || 'en-US';
     let stored = null;
-    try { stored = localStorage.getItem('atlas_voice_name'); } catch (_) {}
+    // key bumped to v2 so a previously-cached male voice pick from before the
+    // female-voice-default change doesn't silently override the new ranking
+    try { stored = localStorage.getItem('atlas_voice_name_v2'); } catch (_) {}
     if (stored) { const m = voices.find((v) => v.name === stored); if (m) return m; }
     const picked = rankVoice(voices, lang);
-    try { if (picked) localStorage.setItem('atlas_voice_name', picked.name); } catch (_) {}
+    try { if (picked) localStorage.setItem('atlas_voice_name_v2', picked.name); } catch (_) {}
     return picked;
   }
 

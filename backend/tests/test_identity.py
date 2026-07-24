@@ -199,3 +199,47 @@ async def test_a_real_request_still_reaches_orchestration(tmp_path):
 
     done = events[-1]
     assert done["route"] != Route.IDENTITY.value
+
+
+# ------------------------------------------------------------- out-of-domain
+@pytest.mark.parametrize("utterance", [
+    "build me code",
+    "write me some code",
+    "can you build code for a signup form",
+    "debug my python function",
+    "write a javascript function for me",
+    "create an api for user auth",
+    "generate a sql query",
+    "fix this bug in my script",
+])
+def test_software_engineering_requests_are_recognized_as_out_of_domain(utterance):
+    """Regression: CinemaAI is a creative/advertising studio, not a coding
+    assistant. 'build' and 'create' are recognized execution verbs for a
+    creative brief, so 'build me code' previously matched the execution-verb
+    check and opened a full agency project — Mercer/Ines/Nova all doing
+    "discovery" on a literal software request. Atlas must recognize this is
+    outside what it does and say so directly, with no model call.
+    """
+    answer = resolve(utterance)
+    assert answer is not None
+    assert answer.topic == "out_of_domain"
+    assert "don't write software" in answer.text
+
+
+@pytest.mark.parametrize("utterance", [
+    "build a launch film for Acme",
+    "write a script for the launch film",
+    "create a brand campaign for Acme",
+    "build a concept for a coffee brand",
+    "15 second advert for Natwest Bank",
+    "develop a marketing plan",
+    "make me a proposal",
+])
+def test_out_of_domain_pattern_does_not_swallow_real_creative_briefs(utterance):
+    """The out-of-domain check is deliberately narrow — it requires an
+    unambiguous software noun (code, an API, a bug, a named language), never
+    the bare execution verb alone, so genuine creative briefs that happen to
+    use "build"/"create"/"write"/"develop" are never misrouted.
+    """
+    answer = resolve(utterance)
+    assert answer is None or answer.topic != "out_of_domain"

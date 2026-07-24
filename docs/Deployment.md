@@ -71,6 +71,52 @@ orchestration event bus, which is in-process (see Limitations).
 
 ---
 
+## Production checklist (public HTTPS deploy)
+
+Run through this before pointing a domain at the stack. Everything here is
+already wired; the list is the set of things that must be *true at deploy time*.
+
+**1. Serve over HTTPS — required, not optional.**
+The microphone (`getUserMedia`) and the Web Speech API (`SpeechRecognition`)
+only work in a **secure context**. `localhost` is exempt, so dev works over
+plain HTTP; a public domain over HTTP will have voice input **silently blocked
+by the browser**. Put the stack behind a TLS-terminating edge — **Cloudflare,
+Vercel, Cloud Run, Render, or Fly all provide HTTPS automatically** and forward
+to the frontend container's port 80. No nginx change is needed for this; the
+provided `docker/nginx.conf` intentionally serves plain HTTP and lets the edge
+terminate TLS. Self-managed nginx TLS (a `:443` server block + certs) is only
+needed on a bare VM with no edge in front.
+
+Once TLS is in front, nothing else changes: SSE streaming, the `/api` reverse
+proxy, and same-origin cookies all work identically over HTTPS.
+
+**2. Build the frontend with `VITE_ORCHESTRATOR=backend`.**
+`VITE_*` values are compiled into the bundle at **build time**, not read at
+runtime — setting it as a runtime secret has no effect. The default is now
+`backend` in both `docker-compose.yml` and `docker/frontend.Dockerfile`, so a
+normal build is already correct. If your platform builds the Dockerfile
+directly, pass it as a **build arg** (`--build-arg VITE_ORCHESTRATOR=backend`)
+and never override it to `local` in production — `local` is the in-browser
+`engine.js` fallback and does not run the real Atlas orchestrator.
+
+**3. Set provider keys as platform secrets, never in the image.**
+`OPENAI_API_KEY` / `ANTHROPIC_API_KEY` are read only by the backend. `.env` is
+excluded by `.dockerignore` so nothing is baked in. Confirm `/api/health` lists
+the providers after deploy.
+
+**4. Make `/app/memory` writable by uid 10001.**
+The backend runs as a non-root user (uid 10001). Docker **named volumes**
+inherit the right ownership automatically, but a **bind mount or platform disk**
+(EFS, Azure Files, a host path) can mount as root — memory writes then fail
+silently and every restart loses history. Set `CINEMAAI_MEMORY_DIR` to the
+mount and verify it is writable.
+
+**5. Run a single backend instance.**
+The orchestration event bus is in-process (see Limitations). Multi-replica
+needs Redis pub/sub behind the existing `EventBus` seam.
+
+---
+
 ## Platform notes
 
 All platforms need: the two container images, one env var set (`PORT` is usually

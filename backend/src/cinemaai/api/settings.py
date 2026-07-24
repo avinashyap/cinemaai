@@ -101,6 +101,17 @@ class Settings:
     anthropic_api_key: str = ""
     anthropic_model: str = "claude-3-5-sonnet-latest"
 
+    # ---- outbound email (deliverable PDF) ----
+    # Standard SMTP — works with Gmail, Outlook, or any provider's SMTP
+    # credentials. Absent by default: emailing the deliverable then falls back
+    # to "download the PDF yourself" rather than failing the request.
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""
+    smtp_use_tls: bool = True
+
     # ---- paths ----
     repo_root: Path = field(default_factory=_repo_root)
     memory_root: Path = field(default_factory=lambda: _repo_root() / "memory")
@@ -128,7 +139,17 @@ class Settings:
             anthropic_model=_env("ANTHROPIC_MODEL", "claude-3-5-sonnet-latest"),
             repo_root=root,
             memory_root=memory_root,
+            smtp_host=_env("SMTP_HOST"),
+            smtp_port=_env_int("SMTP_PORT", 587),
+            smtp_user=_env("SMTP_USER"),
+            smtp_password=_env("SMTP_PASSWORD"),
+            smtp_from=_env("SMTP_FROM") or _env("SMTP_USER"),
+            smtp_use_tls=_env_flag("SMTP_USE_TLS", True),
         )
+
+    @property
+    def smtp_configured(self) -> bool:
+        return bool(self.smtp_host and self.smtp_user and self.smtp_password)
 
     # ------------------------------------------------------------------ report
     def configured_providers(self) -> list[str]:

@@ -54,7 +54,11 @@ services:
       args:
         # VITE_* values are compiled into the bundle at build time. Changing
         # one requires `docker compose build frontend`, not just a restart.
-        VITE_ORCHESTRATOR: ${VITE_ORCHESTRATOR:-local}
+        # Default is "backend" so a production build always targets the Python
+        # Atlas orchestrator (intent routing, identity layer, memory-first, the
+        # agency workflow). "local" is the in-browser engine.js fallback and
+        # must be selected deliberately, never inherited by default.
+        VITE_ORCHESTRATOR: ${VITE_ORCHESTRATOR:-backend}
         VITE_LLM_PROVIDER: ${VITE_LLM_PROVIDER:-openai}
         VITE_SPEECH_PROVIDER: ${VITE_SPEECH_PROVIDER:-browser}
         VITE_ATLAS_VOICE_LANG: ${VITE_ATLAS_VOICE_LANG:-en-US}

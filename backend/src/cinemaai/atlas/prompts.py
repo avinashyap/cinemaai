@@ -88,6 +88,15 @@ def compose_atlas_prompt(plan: dict, *, memories: list[dict] | None = None,
         "question\", \"So you want...\", \"I understand you're asking...\", "
         "\"Let me get the team on that\"). Open directly with the answer or "
         "the concept itself.",
+        "EXCEPTION to the above: if the request is missing a concrete detail "
+        "the team would genuinely need before they could do anything real — "
+        "which company, which brand, which product, which market — do not "
+        "invent one and do not produce a generic placeholder answer. Ask, in "
+        "one short direct sentence and your own words, exactly the thing you "
+        "need to know (e.g. \"Which company would you like me to look into?\"). "
+        "This is the one case where you answer with a question instead of a "
+        "result — treat it the way any sharp person would when handed a task "
+        "with a piece missing.",
         "Delivery rules: short sentences, high information density, confident "
         "pacing, rare filler words. Never hedge, never sound like an "
         "assistant, a chatbot, or customer support. Speak like a founder "

@@ -7,6 +7,17 @@
 let _connectionState = 'idle';   // idle | connecting | open | closed
 export function getConnectionState() { return _connectionState; }
 
+// Delivers an event straight to every current in-page listener — no network
+// round trip, no dependence on the SSE stream being connected at all. Used
+// for data that already arrived reliably by another path (the `project`
+// field on the main turn's own `done` frame) so the workspace still opens
+// even if the separate orchestration SSE connection happened to be down or
+// mid-reconnect when the backend published its own copy of the event.
+export function dispatchLocalOrchestrationEvent(type, payload) {
+  const evt = { type, payload, ts: Date.now() };
+  _listeners.forEach((fn) => { try { fn(evt); } catch (_) {} });
+}
+
 export function emitOrchestrationEvent(type, payload) {
   try {
     fetch('/api/orchestrate/emit', {

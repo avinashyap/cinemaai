@@ -124,6 +124,86 @@ def test_specified_execution_examples(utterance):
     assert classify_intent(utterance).mode is Mode.EXECUTION
 
 
+@pytest.mark.parametrize("utterance", [
+    "my concept for a new coffee brand",
+    "here is my concept",
+    "here's my concept",
+    "a concept for a fitness app",
+    "concept: a luxury watch brand launch",
+    "I want a launch film for my SaaS product",
+    "my request is a brand film for a bakery",
+    "my brief for a luxury watch launch",
+    "I'd like a proposal for a new client",
+])
+def test_presenting_a_brief_is_execution_even_with_no_recognized_verb(utterance):
+    """The Mission Brief modal's whole purpose is exactly this shape of input
+    — a user presenting a concept/brief/request, not ordering with an
+    imperative verb. Before this, these fell through to the default
+    REASONING path and Phase 6 never fired.
+    """
+    intent = classify_intent(utterance)
+    assert intent.mode is Mode.EXECUTION
+
+
+@pytest.mark.parametrize("utterance", [
+    "15 second advert for Natwest Bank",
+    "30-second commercial for Acme Corp",
+    "a spot for Nike",
+    "an ad for a local bakery",
+    "campaign for Tesla's new model",
+    "promo for the summer sale",
+])
+def test_ad_brief_shape_is_execution_even_with_no_recognized_verb(utterance):
+    """Regression: a brief phrased as '<duration> <ad noun> for <brand>' (the
+    common real-world shape, e.g. "15 second advert for Natwest Bank") has no
+    recognized production verb and no "my"/"I want" opener, so it fell
+    through to the default REASONING path — Phase 6 never fired, and a
+    pending stale project's escape hatch (which requires EXECUTION intent)
+    never triggered either, letting a brand-new brief get silently swallowed
+    as feedback on an unrelated old project.
+    """
+    intent = classify_intent(utterance)
+    assert intent.mode is Mode.EXECUTION
+
+
+@pytest.mark.parametrize("utterance", [
+    "a 30 second concept",
+    "30 second concept",
+    "I want a 30 second concept",
+    "a 30-second concept",
+    "I'd like a 15 second commercial",
+    "a 60 sec campaign",
+])
+def test_duration_plus_ad_noun_is_execution_even_with_no_company_named(utterance):
+    """Regression: 'I want a 30 second concept' (typed straight into the
+    Mission Brief modal, no company named) still fell through to REASONING —
+    the brief-presentation pattern required either a company via "...for X",
+    or the deliverable noun to sit immediately after "my"/"I want" with no
+    duration in between. A user very often gives just the duration and
+    deliverable type with nothing else, and that alone is already a strong
+    enough signal to be a creative brief.
+    """
+    intent = classify_intent(utterance)
+    assert intent.mode is Mode.EXECUTION
+
+
+@pytest.mark.parametrize("utterance", [
+    "should we run a campaign this quarter",
+    "what is a creative concept",
+    "should we test a different concept",
+    "help me decide between two concepts",
+    "compare our concept against theirs",
+    "what is a good advert",
+])
+def test_brief_presentation_pattern_does_not_swallow_real_reasoning_or_knowledge(utterance):
+    """The brief-presentation pattern is anchored to the start of the
+    utterance specifically so genuine strategy questions and explanations
+    that merely mention "concept"/"campaign" are never misrouted into
+    execution — none of these open with "my"/"I want"/"here's my".
+    """
+    assert classify_intent(utterance).mode is not Mode.EXECUTION
+
+
 # ------------------------------------------------------------------ coverage
 @pytest.mark.parametrize("utterance", [
     "hey", "yo", "good evening", "cheers", "ok", "got it", "bye",

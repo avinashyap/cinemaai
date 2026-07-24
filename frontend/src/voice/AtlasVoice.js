@@ -27,17 +27,18 @@ export const ATLAS_PROFILE = {
 // ---- Voice ranking -------------------------------------------------------
 // Prefer premium / neural voices that read calm and synthetic. Reject novelty,
 // whispery, or overtly cheerful voices. Score, don't first-match.
-// Deepest, most premium MALE voices first — this is a deliberate JARVIS-adjacent choice,
-// never the generic/default assistant voice. Ordered by typical depth + synthesis quality.
+// Most premium FEMALE voices first — this is a deliberate persona choice,
+// never the generic/default assistant voice. Ordered by typical synthesis quality.
 const PREFERRED = [
-  /Daniel/i, /Google UK English Male/i, /Microsoft (David|Guy|Ryan|Andrew|Brian|Eric|Christopher)/i,
-  /Arthur/i, /Oliver/i, /Fred/i, /Rishi/i, /Nathan/i, /Aaron/i, /Tom/i, /Reed/i, /Jamie/i, /Alex/i,
+  /Samantha/i, /Serena/i, /Google UK English Female/i,
+  /Microsoft (Aria|Jenny|Michelle|Emma|Ana|Zira|Libby)/i,
+  /Karen/i, /Victoria/i, /Moira/i, /Tessa/i, /Fiona/i, /Kate/i, /Ava/i, /Susan/i,
 ];
-const FEMALE_HINTS = /(Samantha|Serena|Aria|Ava|Emma|Karen|Victoria|Susan|Zira|Fiona|Kate|Moira|Tessa|Veena|Zoe|female|woman|girl)/i;
+const MALE_HINTS = /(Daniel|David|Guy|Ryan|Andrew|Brian|Eric|Christopher|Arthur|Oliver|Fred|Rishi|Nathan|Aaron|Tom|Reed|Jamie|Alex|male|man|boy)/i;
 const REJECT = /(novelty|whisper|bad news|bubbles|jester|cellos|zarvox|trinoids|bells|superstar|wobble|deranged|hysterical|albert|organ|boing)/i;
 
-// Selects the deepest, highest-quality male voice available. Rejects novelty voices and
-// deprioritizes female voices entirely rather than defaulting to whichever loads first.
+// Selects the highest-quality female voice available. Rejects novelty voices and
+// deprioritizes male voices entirely rather than defaulting to whichever loads first.
 export function rankVoice(voices, langPref = 'en-US') {
   if (!voices || !voices.length) return null;
   const lang = (langPref || 'en-US').toLowerCase();
@@ -45,9 +46,9 @@ export function rankVoice(voices, langPref = 'en-US') {
     let s = 0;
     const name = v.name || '';
     if (REJECT.test(name)) s -= 100;
-    if (FEMALE_HINTS.test(name)) s -= 80;               // never fall back to a female/default voice
+    if (MALE_HINTS.test(name)) s -= 80;                 // never fall back to a male/default voice
     for (let i = 0; i < PREFERRED.length; i++) if (PREFERRED[i].test(name)) { s += 60 - i * 3; break; }
-    if (/male/i.test(name)) s += 12;
+    if (/female/i.test(name)) s += 12;
     if (/neural|natural|premium|enhanced/i.test(name)) s += 25;   // premium/studio-quality synthesis
     if (v.localService === false) s += 8;              // cloud voices tend to be higher quality
     const vl = (v.lang || '').toLowerCase();
@@ -56,7 +57,7 @@ export function rankVoice(voices, langPref = 'en-US') {
     return { v, s };
   });
   scored.sort((a, b) => b.s - a.s);
-  // Graceful fallback: best-scored non-female voice, never the raw first/default voice.
+  // Graceful fallback: best-scored non-male voice, never the raw first/default voice.
   const best = scored.find(x => x.s > -50) || scored[0];
   return best.v || voices[0];
 }

@@ -73,6 +73,37 @@ _EXECUTION_VERBS = (
     "turn this", "turn that", "turn it",
 )
 
+#: PRESENTING a creative brief, rather than an imperative verb ordering one —
+#: "my concept for a coffee brand", "here's my request", "I want a launch
+#: film for my SaaS". The Mission Brief modal's whole purpose is exactly this
+#: shape of input, and real users type it this way far more often than "create
+#: a launch film" — without this, a completely reasonable brief with no
+#: recognized verb fell through to the default REASONING path and Phase 6
+#: never fired. Anchored at the start and requiring one of a short list of
+#: deliverable nouns specifically so it does NOT catch genuine strategy
+#: questions like "should we run a campaign this quarter" — those never open
+#: with "my"/"I want"/"here's my", so they are unaffected.
+_BRIEF_PRESENTATION = re.compile(
+    r"^\s*(my|here'?s my|here is my|i want|i need|i'?d like|i would like)\s+"
+    r"(a\s+|an\s+|our\s+)?(\d+[\s-]*(second|sec)s?\s+)?"
+    r"(concept|brief|request|idea|pitch|proposal|treatment|script|storyboard|"
+    r"campaign|launch film|brand film|commercial|product launch|brand strategy|"
+    r"marketing plan|creative concept)\b"
+    r"|^\s*(\d+[\s-]*(second|sec)s?\s+)?(a\s+|an\s+)?"
+    r"(concept|pitch|proposal|treatment|idea|ad|advert|advertisement|"
+    r"commercial|spot|promo|campaign)\s+for\b"
+    # Duration + deliverable noun alone, with no "for" clause — "a 30 second
+    # concept", "30-second commercial" — is itself a strong enough execution
+    # signal that requiring a company/"for" target is too strict: a user can
+    # (and often does) present a brief in the Mission Brief modal without
+    # naming a company at all, and this was still falling through to the
+    # default REASONING path with no recognized verb to catch it.
+    r"|^\s*(a\s+|an\s+)?\d+[\s-]*(second|sec)s?\s+"
+    r"(concept|pitch|proposal|treatment|idea|ad|advert|advertisement|"
+    r"commercial|spot|promo|campaign)\b"
+    r"|^\s*concept\s*[:\-]",
+    re.I)
+
 #: Unambiguously asks Atlas to THINK about something, not merely to explain it.
 #: These beat the knowledge heuristics: "help me decide" is strategy whatever it
 #: is about.
@@ -263,6 +294,9 @@ def classify(utterance: str) -> Intent:
         if execution_hits:
             return Intent(Mode.EXECUTION, 0.9,
                           [f"production verb: {', '.join(execution_hits[:3])}"])
+        if _BRIEF_PRESENTATION.match(lowered):
+            return Intent(Mode.EXECUTION, 0.85,
+                          ["presenting a creative brief"])
 
     # 2. Explicit conversational patterns, but only for short utterances —
     #    length is what separates "hi" from "hi, here is our whole brief".

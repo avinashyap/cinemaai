@@ -28,17 +28,30 @@ from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 from ..memory import MemoryManager
-from . import deliverable, identity, narration
+from . import agency, deliverable, identity, narration
 from .decisions import DecisionTrace, Route, Verdict
 from .intent import Mode
 from .intent import classify as classify_intent
 from .policy import MemoryDecisionEngine, PolicyConfig
+from .project import Project, ProjectStore, Stage, StrategySection
+from .research import human_response, research_correction
 from .prompts import (compose_atlas_prompt, compose_conversation_prompt,
                       compose_knowledge_prompt, compose_specialist_prompt,
                       conversation_fallback)
 from .reasoning import (Communication, Reasoning, Retrieval, Selection,
                         Synthesis, brief_for)
-from .roster import MISSIONS, OWNER_IDX, SPECIALISTS
+from .roster import MISSIONS, OWNER_IDX, OWNER_TO_NAME, SPECIALISTS
+
+#: Deterministic approval-gate signal. Keyword-based rather than NLP-guessed
+#: because a wrong guess here either ships an unapproved concept to production
+#: or silently discards feedback — both worse than asking once more.
+_APPROVE_RE = re.compile(
+    r"\b(approve[d]?|looks?\s+good|go\s+ahead|proceed|ship\s+it|love\s+it|"
+    r"let'?s\s+do\s+it|sounds?\s+good|that'?s?\s+it|perfect|great\s*,?\s*go|"
+    r"yes\b.*\b(go|proceed|approve))\b", re.I)
+_REVISE_RE = re.compile(
+    r"\b(chang\w*|revis\w*|redo|re-?do|different|not\s+quite|try\s+again|"
+    r"adjust\w*|tweak\w*|rework\w*|fix\w*|instead|rather)\b", re.I)
 
 log = logging.getLogger("cinemaai.atlas")
 
@@ -66,6 +79,11 @@ class Atlas:
         #: (the Phase 5 experience) or a single synthesized reply. On by default;
         #: tests that only care about routing turn it off.
         self.produce_deliverables = True
+        #: The Phase 6 default: a real production task becomes a staged
+        #: Project with an approval gate, rather than resolving in one turn.
+        #: Off switches back to the single-turn `_run_deliverable` path.
+        self.use_agency_workflow = True
+        self.projects = ProjectStore()
         self._mission_cursor = 0
 
     def _narrate(self, narration, turn_id: str | None = None) -> None:
@@ -120,6 +138,7 @@ class Atlas:
                        session_id: str | None = None,
                        project: str | None = None,
                        allow_memory_answer: bool = True,
+                       project_action: str | None = None,
                        ) -> AsyncIterator[dict[str, Any]]:
         """Resolve one turn, yielding events as the decision unfolds.
 
@@ -131,6 +150,34 @@ class Atlas:
         # but the sequence is not.
         turn_id = uuid.uuid4().hex[:12]
         trace = DecisionTrace(utterance=utterance)
+
+        # ---- -1. Is a project paused, waiting on THIS reply? --------------
+        # Once a concept is on the table, a reply from this session normally
+        # means "about that concept" (approve / request changes) until it is
+        # resolved. The ONE exception: a clear, brand-new creative brief. A user
+        # who types a fresh "Create a launch film…" wants a new concept, not to
+        # be trapped answering an earlier one they may no longer even see (e.g.
+        # after a reload lost the on-screen concept window). So a genuinely new
+        # EXECUTION request abandons the pending concept and starts fresh; every
+        # short reply ("approve", "make it bolder"), an explicit button action,
+        # and the revision-feedback stage still stay with the pending project.
+        if self.use_agency_workflow:
+            pending = self.projects.awaiting_input(session_id)
+            if pending is not None:
+                is_new_brief = (
+                    pending.stage is Stage.CONCEPT_REVIEW
+                    and project_action is None
+                    and classify_intent(utterance).mode is Mode.EXECUTION
+                )
+                if is_new_brief:
+                    self.projects.clear(session_id)   # abandon the old concept
+                else:
+                    async for event in self._continue_agency_project(
+                            utterance, pending, trace, turn_id,
+                            session_id=session_id, project=project,
+                            project_action=project_action):
+                        yield event
+                    return
 
         # ---- 0. What kind of request is this? -----------------------------
         # Before anything else, and without a model call. Greeting someone
@@ -178,13 +225,19 @@ class Atlas:
         # A real creative task becomes a real deliverable: the team each
         # contributes a section and Atlas presents the finished piece, rather
         # than answering in one paragraph. This is the end-to-end value moment.
-        if (intent.mode is Mode.EXECUTION and self.stream_fn is not None
-                and self.produce_deliverables):
-            async for event in self._run_deliverable(
-                    utterance, trace, turn_id,
-                    session_id=session_id, project=project):
-                yield event
-            return
+        if intent.mode is Mode.EXECUTION and self.stream_fn is not None:
+            if self.use_agency_workflow:
+                async for event in self._start_agency_project(
+                        utterance, trace, turn_id,
+                        session_id=session_id, project=project):
+                    yield event
+                return
+            if self.produce_deliverables:
+                async for event in self._run_deliverable(
+                        utterance, trace, turn_id,
+                        session_id=session_id, project=project):
+                    yield event
+                return
 
         # Acknowledged before any work begins — this is the first thing the
         # user sees, and it is true the moment it is sent.
@@ -439,6 +492,328 @@ class Atlas:
         log.info("atlas deliverable '%s' lead=%s seq=%s %s",
                  title, lead_domain, "→".join(s.owner for s in sections),
                  trace.summary())
+
+    # ------------------------------------------------------- agency workflow
+    def _specialist_for(self, owner: str) -> tuple[str, str]:
+        for spec in SPECIALISTS:
+            if spec.owner == owner:
+                return spec.name, spec.role
+        return OWNER_TO_NAME.get(owner, owner), owner
+
+    def _emit_specialist_active(self, turn_id: str, *, owner: str,
+                                title: str, prev_owner: str | None,
+                                index: int, total: int,
+                                is_review: bool = False) -> None:
+        name, role = self._specialist_for(owner)
+        self._emit_raw({
+            "type": "atlas_specialist_active",
+            "payload": {
+                "owner": name, "role": role, "domain": owner, "title": title,
+                "from": prev_owner, "index": index, "total": total,
+                "isReview": is_review,
+                "statuses": deliverable.status_lines_for(owner),
+            },
+        }, turn_id)
+
+    async def _start_agency_project(self, utterance: str, trace, turn_id: str,
+                                    *, session_id: str | None,
+                                    project: str | None
+                                    ) -> AsyncIterator[dict[str, Any]]:
+        """Stage 1 + Stage 2, in one turn: discovery, then a creative concept,
+        then Atlas stops and presents it. Nothing proceeds to production until
+        the user approves it — that happens on a LATER turn, resumed by
+        `_continue_agency_project`.
+        """
+        plan = self.orchestrate(utterance)
+        trace.route = Route.LLM
+
+        proj = Project(id=uuid.uuid4().hex[:10], session_id=session_id,
+                       brief=utterance)
+
+        ack = ("Got it. I'm assembling the right team — Mercer and Ines will "
+               "dig into this first, then Nova will shape the concept.")
+        for token in _word_stream(ack):
+            yield {"type": "token", "token": token}
+        yield {"type": "plan", "plan": _plan_wire(plan)}
+
+        # ---- Stage 1: Discovery (Mercer leads, Ines supports) -------------
+        discovery_owners = ["Strategy", "Marketing"]
+        prev_owner: str | None = None
+        for pos, owner in enumerate(discovery_owners):
+            self._emit_specialist_active(
+                turn_id, owner=owner, title="Discovery & Strategy",
+                prev_owner=prev_owner, index=pos,
+                total=len(discovery_owners) + 1)
+            body = ""
+            try:
+                async for token in self.stream_fn(
+                        agency.compose_strategy_prompt(utterance, owner)):
+                    body += token
+            except Exception:  # noqa: BLE001
+                log.exception("agency: discovery %s failed", owner)
+            body = body.strip()
+            fallback = not body
+            if fallback:
+                body = agency.strategy_fallback(owner)
+            name, role = self._specialist_for(owner)
+            proj.strategy.append(StrategySection(
+                owner=name, role=role, title="Discovery & Strategy",
+                body=body, fallback=fallback))
+            trace.llm_calls += 1
+            prev_owner = owner
+
+        # ---- Stage 2: Creative Concept (Nova leads) ------------------------
+        self._emit_specialist_active(
+            turn_id, owner="Creative", title="Creative Concept",
+            prev_owner=prev_owner, index=len(discovery_owners),
+            total=len(discovery_owners) + 1)
+        concept_text = ""
+        try:
+            async for token in self.stream_fn(
+                    agency.compose_concept_prompt(utterance, proj.strategy)):
+                concept_text += token
+        except Exception:  # noqa: BLE001
+            log.exception("agency: concept generation failed")
+        trace.llm_calls += 1
+        proj.concept = (agency.parse_concept(concept_text)
+                        if concept_text.strip() else agency.concept_fallback())
+        proj.stage = Stage.CONCEPT_REVIEW
+        self.projects.set(proj)
+
+        # ---- Atlas returns and presents — then goes quiet ------------------
+        self._emit_raw({"type": "atlas_returning",
+                        "payload": {"from": "Creative"}}, turn_id)
+        closing = ("Here's where we've landed. Take a look — approve it and "
+                   "we move straight into production, or tell me what to "
+                   "change.")
+        for token in _word_stream(closing):
+            yield {"type": "token", "token": token}
+
+        self._emit_raw({"type": "atlas_project_awaiting_approval",
+                        "payload": {"project": proj.to_dict()}}, turn_id)
+
+        full = f"{ack} {closing}"
+        proj.remember_turn(utterance, full)
+        self.projects.set(proj)
+        await self._remember(utterance, full, plan,
+                             session_id=session_id, project=project)
+
+        yield {"type": "done", "full": full, "route": Route.LLM.value,
+               "project": proj.to_dict(), "trace": trace.to_dict()}
+        log.info("agency project %s started, awaiting approval %s",
+                 proj.id, trace.summary())
+
+    async def _continue_agency_project(self, utterance: str, proj: Project,
+                                       trace, turn_id: str, *,
+                                       session_id: str | None,
+                                       project: str | None,
+                                       project_action: str | None,
+                                       ) -> AsyncIterator[dict[str, Any]]:
+        trace.route = Route.LLM
+        if proj.stage is Stage.REVISING_CONCEPT:
+            signal = "revise_with_feedback"
+        elif project_action == "approve":
+            signal = "approve"
+        elif project_action == "request_changes":
+            signal = "revise"
+        elif _APPROVE_RE.search(utterance or "") and not _REVISE_RE.search(utterance or ""):
+            signal = "approve"
+        elif _REVISE_RE.search(utterance or ""):
+            # A user very often states the change in the same breath ("looks
+            # good but make it more energetic") rather than waiting to be
+            # asked. A bare cue ("change it" / a button click with no text)
+            # still gets the clarifying question; anything with real content
+            # is treated as the feedback itself, saving a redundant round trip.
+            signal = ("revise_with_feedback"
+                      if len((utterance or "").split()) >= 5 else "revise")
+        else:
+            signal = "ambiguous"
+
+        if signal == "ambiguous":
+            reply = ("Just to be clear — should I move ahead with this "
+                     "concept as it is, or is there something you'd like "
+                     "changed first?")
+            for token in _word_stream(reply):
+                yield {"type": "token", "token": token}
+            proj.remember_turn(utterance, reply)
+            self.projects.set(proj)
+            await self._remember(utterance, reply, {"engaged": []},
+                                 session_id=session_id, project=project)
+            yield {"type": "done", "full": reply, "route": Route.LLM.value,
+                   "project": proj.to_dict(), "trace": trace.to_dict()}
+            return
+
+        if signal == "revise":
+            proj.stage = Stage.REVISING_CONCEPT
+            self.projects.set(proj)
+            # A dedicated Anthropic call, grounded in this project's own
+            # conversation history, so Atlas sounds like it actually heard
+            # the person BEFORE any specialist is touched — not a canned
+            # acknowledgment. Falls back to the plain line only if the call
+            # itself fails (no key configured, network error, etc).
+            try:
+                reply = await human_response(utterance, proj.brief, proj.history)
+            except Exception:  # noqa: BLE001
+                log.exception("agency: human response for request-changes failed")
+                reply = "No problem — what would you like me to change?"
+            for token in _word_stream(reply):
+                yield {"type": "token", "token": token}
+            proj.remember_turn(utterance, reply)
+            self.projects.set(proj)
+            await self._remember(utterance, reply, {"engaged": []},
+                                 session_id=session_id, project=project)
+            yield {"type": "done", "full": reply, "route": Route.LLM.value,
+                   "project": proj.to_dict(), "trace": trace.to_dict()}
+            return
+
+        if signal == "revise_with_feedback":
+            # Same rule: Atlas responds like a person, grounded in this
+            # project's conversation so far, BEFORE Mercer/Nova are handed
+            # anything. This is deliberately a separate step from the
+            # research below — one is "did I hear you," the other is
+            # "did I get the fact right."
+            try:
+                ack = await human_response(utterance, proj.brief, proj.history)
+            except Exception:  # noqa: BLE001
+                log.exception("agency: human response for revision failed")
+                ack = "Got it — let me get this to the team."
+            for token in _word_stream(ack):
+                yield {"type": "token", "token": token}
+
+            self._emit_specialist_active(
+                turn_id, owner="Strategy", title="Verifying Your Correction",
+                prev_owner=None, index=0, total=2)
+            research_finding: str | None = None
+            try:
+                research_finding = await research_correction(
+                    utterance, proj.brief,
+                    proj.concept.summary if proj.concept else "")
+            except Exception:  # noqa: BLE001
+                log.exception("agency: correction research failed")
+            if research_finding:
+                proj.strategy = [
+                    s for s in proj.strategy if s.title != "Correction Research"
+                ] + [StrategySection(
+                    owner="Mercer", role="Strategy Director",
+                    title="Correction Research", body=research_finding)]
+                self.projects.set(proj)
+
+            self._emit_specialist_active(
+                turn_id, owner="Creative", title="Revising the Concept",
+                prev_owner="Strategy", index=1, total=2)
+            concept_text = ""
+            try:
+                async for token in self.stream_fn(
+                        agency.compose_concept_revision_prompt(
+                            proj.brief, proj.concept, utterance,
+                            research_finding=research_finding)):
+                    concept_text += token
+            except Exception:  # noqa: BLE001
+                log.exception("agency: concept revision failed")
+            trace.llm_calls += 1
+            revision_no = (proj.concept.revision + 1) if proj.concept else 1
+            proj.concept = (
+                agency.parse_concept(concept_text, revision=revision_no)
+                if concept_text.strip() else agency.concept_fallback())
+            proj.stage = Stage.CONCEPT_REVIEW
+            self.projects.set(proj)
+
+            self._emit_raw({"type": "atlas_returning",
+                            "payload": {"from": "Creative"}}, turn_id)
+            closing = "Here's the revised concept — take another look."
+            for token in _word_stream(closing):
+                yield {"type": "token", "token": token}
+            self._emit_raw({"type": "atlas_project_awaiting_approval",
+                            "payload": {"project": proj.to_dict()}}, turn_id)
+            full = f"{ack} {closing}"
+            proj.remember_turn(utterance, full)
+            self.projects.set(proj)
+            await self._remember(utterance, full, {"engaged": []},
+                                 session_id=session_id, project=project)
+            yield {"type": "done", "full": full, "route": Route.LLM.value,
+                   "project": proj.to_dict(), "trace": trace.to_dict()}
+            return
+
+        # signal == "approve" — Stage 3, 4, 5 in this one turn.
+        async for event in self._run_production_and_delivery(
+                proj, trace, turn_id, session_id=session_id, project=project):
+            yield event
+
+    async def _run_production_and_delivery(self, proj: Project, trace,
+                                           turn_id: str, *,
+                                           session_id: str | None,
+                                           project: str | None,
+                                           ) -> AsyncIterator[dict[str, Any]]:
+        """Stage 3 (Koto produces), Stage 4 (Vale reviews, internally), and
+        Stage 5 (Atlas delivers) — all in the turn where the user approves.
+        """
+        ack = "Great — moving into production."
+        for token in _word_stream(ack):
+            yield {"type": "token", "token": token}
+
+        # ---- Stage 3: Production (Koto leads) ------------------------------
+        self._emit_specialist_active(
+            turn_id, owner="Production", title="Production Package",
+            prev_owner=None, index=0, total=2)
+        production_text = ""
+        try:
+            async for token in self.stream_fn(
+                    agency.compose_production_prompt(proj.brief, proj.concept)):
+                production_text += token
+        except Exception:  # noqa: BLE001
+            log.exception("agency: production generation failed")
+        trace.llm_calls += 1
+        proj.production = (agency.parse_production(production_text)
+                           if production_text.strip()
+                           else agency.production_fallback())
+        proj.stage = Stage.REVIEW
+
+        # ---- Stage 4: Quality Review (Vale, internal) ----------------------
+        self._emit_specialist_active(
+            turn_id, owner="Client Success", title="Quality Review",
+            prev_owner="Production", index=1, total=2, is_review=True)
+        review_text = ""
+        try:
+            async for token in self.stream_fn(
+                    agency.compose_production_review_prompt(
+                        proj.brief, proj.production)):
+                review_text += token
+        except Exception:  # noqa: BLE001
+            log.exception("agency: production review failed")
+        trace.llm_calls += 1
+        proj.review_notes = review_text.strip() or agency.production_review_fallback()
+
+        # ---- Stage 5: Atlas delivers ---------------------------------------
+        proj.stage = Stage.DELIVERED
+        self.projects.set(proj)
+        self._emit_raw({"type": "atlas_returning",
+                        "payload": {"from": "Client Success"}}, turn_id)
+
+        closing = ""
+        try:
+            async for token in self.stream_fn(
+                    agency.compose_agency_delivery_prompt(
+                        proj.brief, proj.concept, proj.production)):
+                closing += token
+        except Exception:  # noqa: BLE001
+            log.exception("agency: delivery closing failed")
+        trace.llm_calls += 1
+        closing = closing.strip() or agency.agency_delivery_fallback(proj.production)
+
+        for token in _word_stream(closing):
+            yield {"type": "token", "token": token}
+
+        self._emit_raw({"type": "atlas_project_delivered",
+                        "payload": {"project": proj.to_dict()}}, turn_id)
+
+        full = f"{ack} {closing}"
+        await self._remember(proj.brief, full, {"engaged": []},
+                             session_id=session_id, project=project)
+
+        yield {"type": "done", "full": full, "route": Route.LLM.value,
+               "project": proj.to_dict(), "trace": trace.to_dict()}
+        log.info("agency project %s delivered, %d shots %s", proj.id,
+                 len(proj.production.shots), trace.summary())
 
     def _emit_raw(self, event: dict, turn_id: str | None = None) -> None:
         """Publish a pre-formed bus event (deliverable events carry no `line`)."""

@@ -4,6 +4,14 @@ import react from '@vitejs/plugin-react';
 // https://vitejs.dev/config/
 export default defineConfig({
   plugins: [react()],
+  // The single source of truth for env lives at the repo root (../.env) — the
+  // backend reads it too. Without this, Vite would look only in frontend/ (its
+  // own root), find no .env, and silently fall back to code defaults — which
+  // meant VITE_ORCHESTRATOR=backend was never applied and the app ran the
+  // local engine.js orchestrator instead of the Python Atlas backend. Vite
+  // only ever exposes VITE_*-prefixed vars to client code, so server-only
+  // secrets in ../.env (API keys) are never bundled.
+  envDir: '..',
   server: {
     port: 5173,
     open: true,
@@ -19,5 +27,9 @@ export default defineConfig({
   preview: {
     proxy: { '/api': { target: 'http://localhost:8787', changeOrigin: true } },
   },
-  build: { target: 'es2020', sourcemap: 'hidden' },
+  // No source maps in the production bundle: `sourcemap: 'hidden'` still emitted
+  // .map files into dist/assets/, which nginx serves publicly, exposing the
+  // original source. `false` omits them entirely. This affects `vite build`
+  // only — the dev server's source maps are independent and remain on.
+  build: { target: 'es2020', sourcemap: false },
 });

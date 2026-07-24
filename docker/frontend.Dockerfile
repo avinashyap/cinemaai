@@ -18,7 +18,9 @@ RUN npm ci
 
 COPY frontend/ ./
 
-ARG VITE_ORCHESTRATOR=local
+# Default "backend": a production image always targets the Python Atlas
+# orchestrator. "local" (the engine.js fallback) must be passed deliberately.
+ARG VITE_ORCHESTRATOR=backend
 ARG VITE_LLM_PROVIDER=openai
 ARG VITE_SPEECH_PROVIDER=browser
 ARG VITE_ATLAS_VOICE_LANG=en-US

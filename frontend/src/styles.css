@@ -7,6 +7,40 @@ a { color: #c98a4b; }
 a:hover { color: #d89666; }
 
 @keyframes cai-breathe { 0%,100% { opacity:.35; transform: scaleX(.72);} 50%{opacity:.9; transform: scaleX(1);} }
+
+/* Talk to Atlas — the primary call to action, styled to feel like an
+   invitation rather than a UI control: a warm metallic gradient, an inner
+   highlight for depth, a slow ambient glow at rest, and a light sweep on
+   hover. Kept subtle — this should read as premium, not flashy. */
+@keyframes cai-talk-halo-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(200,138,75,.28); }
+  50% { box-shadow: 0 0 0 10px rgba(200,138,75,0); }
+}
+.cai-talk-halo { border-radius: 14px; animation: cai-talk-halo-pulse 3.2s cubic-bezier(.4,0,.6,1) infinite; }
+.cai-talk-btn {
+  overflow: hidden;
+  background: linear-gradient(150deg, #eac190 0%, #d99a56 42%, #b8763a 100%);
+  box-shadow:
+    0 16px 40px -14px rgba(200,138,75,.6),
+    inset 0 1px 0 rgba(255,255,255,.4),
+    inset 0 -1px 2px rgba(60,30,10,.25);
+  transition: transform .25s cubic-bezier(.2,.7,.2,1), box-shadow .25s ease, filter .25s ease;
+}
+.cai-talk-btn::before {
+  content: ''; position: absolute; top: 0; left: -65%; width: 45%; height: 100%;
+  background: linear-gradient(115deg, transparent, rgba(255,255,255,.55), transparent);
+  transform: skewX(-18deg);
+  transition: left .65s cubic-bezier(.2,.7,.2,1);
+  pointer-events: none;
+}
+.cai-talk-btn:hover { transform: translateY(-2px); filter: brightness(1.05); box-shadow: 0 22px 54px -14px rgba(200,138,75,.75), inset 0 1px 0 rgba(255,255,255,.5), inset 0 -1px 2px rgba(60,30,10,.25); }
+.cai-talk-btn:hover::before { left: 130%; }
+.cai-talk-btn:active { transform: translateY(0) scale(.98); }
+.cai-talk-dot {
+  display: inline-block; width: 5px; height: 5px; border-radius: 50%;
+  background: #3a2410; margin-right: 10px; vertical-align: middle;
+  box-shadow: 0 0 6px 1px rgba(58,36,16,.4);
+}
 @keyframes cai-fade-in { from { opacity:0; transform: translateX(16px);} to { opacity:1; transform: translateX(0);} }
 .cai-panel-in { animation: cai-fade-in .5s cubic-bezier(.2,.7,.2,1) both; }
 .cai-panel-scroll { scrollbar-width: thin; scrollbar-color: rgba(184,115,51,.35) transparent; }

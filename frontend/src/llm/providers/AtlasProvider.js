@@ -9,8 +9,12 @@
 //
 // The SSE contract is deliberately identical to BackendProvider's, so nothing
 // upstream changes: same frames, same {token}/{done,full}/{error} shape, same
-// timeouts, same abort behaviour. The `done` frame carries two extra fields
-// (route, trace) which are surfaced for diagnostics and otherwise ignored.
+// timeouts, same abort behaviour. The `done` frame carries extra fields
+// (route, trace, project) — route/trace are surfaced for diagnostics only;
+// `project` (present whenever this turn touched the Phase 6 agency workflow)
+// is passed as onDone's second argument so callers can act on it directly,
+// without depending on the separate orchestration SSE stream to also deliver
+// the same information.
 import { LLMProvider } from '../interfaces/LLMProvider.js';
 
 export class AtlasProvider extends LLMProvider {
@@ -31,9 +35,21 @@ export class AtlasProvider extends LLMProvider {
     this._controller = new AbortController();
     const signal = request.signal || this._controller.signal;
     let full = '';
-    // Same ceilings as BackendProvider — a memory-answered turn returns almost
-    // instantly, but a model-backed one must not hang any longer than before.
-    const FIRST_TOKEN_TIMEOUT_MS = 8000, TOTAL_TIMEOUT_MS = 30000;
+    // FIRST_TOKEN_TIMEOUT_MS matches BackendProvider — a memory-answered turn
+    // (or the immediate "Got it..." ack of a new mission) returns almost
+    // instantly, so 8s is still a real hang if nothing arrives by then.
+    //
+    // TOTAL_TIMEOUT_MS does NOT match BackendProvider anymore. The Phase 6
+    // agency workflow runs multiple real, SEQUENTIAL model calls inside one
+    // request — Discovery (Mercer + Ines) then Concept (Nova) for a new
+    // brief; Production + Review + Delivery on approval; a human-response +
+    // research + Nova-revision chain on a revision — and unlike the
+    // orchestration event stream, this per-request stream has no heartbeat
+    // during the silent gaps between those calls. The old 30s ceiling was
+    // sized for a single-call flow and was firing mid-generation on real
+    // provider latency, silently aborting the request while the workspace
+    // sat on "in progress" forever with no error ever shown.
+    const FIRST_TOKEN_TIMEOUT_MS = 8000, TOTAL_TIMEOUT_MS = 120000;
     let timedOut = false;
     const totalTimer = setTimeout(() => { timedOut = true; this._controller.abort(); }, TOTAL_TIMEOUT_MS);
     let firstTokenTimer = setTimeout(() => { timedOut = true; this._controller.abort(); }, FIRST_TOKEN_TIMEOUT_MS);
@@ -86,7 +102,9 @@ export class AtlasProvider extends LLMProvider {
               console.debug('[atlas.route]', evt.route, evt.trace ? `${evt.trace.llmCalls} llm call(s), ${evt.trace.llmCallsAvoided} avoided` : '');
             }
             const out = evt.full ?? full;
-            onDone && onDone(out);
+            onDone && onDone(out, { project: evt.project || null,
+                                    route: evt.route || null,
+                                    trace: evt.trace || null });
             return out;
           }
         }

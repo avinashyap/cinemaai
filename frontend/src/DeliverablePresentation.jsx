@@ -13,18 +13,18 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { subscribeOrchestrationEvents } from './orchestration/bridge.js';
 
-const MONO = "'IBM Plex Mono', monospace";
-const COPPER = '#c98a4b';
-const COPPER_DIM = '#8a5a30';
-const INK = '#e6e1d8';
-const INK_SOFT = '#b4aea4';
+export const MONO = "'IBM Plex Mono', monospace";
+export const COPPER = '#c98a4b';
+export const COPPER_DIM = '#8a5a30';
+export const INK = '#e6e1d8';
+export const INK_SOFT = '#b4aea4';
 
 // Render the section body beautifully — never as raw markdown. Models emit
 // headings ("## "), bold ("**x**"), bullets ("- "), and numbered lists; all of
 // them are converted to styled elements so the deliverable reads as a designed
 // document, not a text file. `sectionTitle` lets us drop a redundant leading
 // heading that just repeats the section's own title.
-function inline(text) {
+export function inline(text) {
   // Split on **bold** spans and render them; strip any stray markdown emphasis.
   const parts = String(text).split(/(\*\*[^*]+\*\*)/g);
   return parts.map((p, i) => {
@@ -34,7 +34,7 @@ function inline(text) {
   });
 }
 
-function Body({ text, sectionTitle }) {
+export function Body({ text, sectionTitle }) {
   const blocks = [];
   let bullets = null;
   const flushBullets = () => { if (bullets) { blocks.push({ type: 'ul', items: bullets }); bullets = null; } };
