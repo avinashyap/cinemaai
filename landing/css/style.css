@@ -62,8 +62,8 @@ a {
   left: 50%;
   top: 50%;
   transform: translate(-50%, -50%);
-  font-size: 1rem;
-  letter-spacing: 0.22em;
+  font-size: clamp(0.7rem, 3.6vw, 1rem);
+  letter-spacing: clamp(0.06em, 1.4vw, 0.22em);
   text-transform: uppercase;
   white-space: nowrap;
 }

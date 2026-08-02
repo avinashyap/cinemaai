@@ -1,4 +1,4 @@
-# CinemaAI landing page
+# Avi Weddings landing page
 
 Static, dependency-free (no build step, no framework) so it loads fast on
 mobile. Open `index.html` directly or serve the `landing/` folder from any
