@@ -1,0 +1,177 @@
+/* CinemaAI — Dior-style landing page. Mobile-first: base rules target small
+   screens; min-width queries layer on refinements for larger viewports. */
+
+:root {
+  --serif: 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, 'Times New Roman', serif;
+  --ink: #111;
+  --paper: #f7f6f4;
+  --nav-h: 56px;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  font-family: var(--serif);
+  color: var(--ink);
+  background: var(--paper);
+  line-height: 1.4;
+}
+
+img {
+  display: block;
+  max-width: 100%;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+/* ---------- Nav ---------- */
+
+.nav {
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: var(--nav-h);
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 16px;
+  color: #fff;
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.35), transparent);
+  transition: background-color 0.3s ease, color 0.3s ease, box-shadow 0.3s ease;
+}
+
+.nav--solid {
+  background: #fff;
+  color: var(--ink);
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.08);
+}
+
+.nav__logo {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  font-size: 1rem;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.nav__link {
+  font-size: 0.65rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  padding: 8px 4px;
+}
+
+.nav__link:hover {
+  opacity: 0.7;
+}
+
+/* ---------- Hero sections ---------- */
+
+.hero {
+  position: relative;
+  min-height: 100vh;
+  min-height: 100svh;
+  overflow: hidden;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.hero__img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+}
+
+.hero__scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.6) 0%, rgba(0, 0, 0, 0) 45%);
+}
+
+.hero__content {
+  position: relative;
+  z-index: 2;
+  text-align: center;
+  color: #fff;
+  padding: 0 24px clamp(48px, 10vh, 96px);
+}
+
+.hero__content h1 {
+  font-weight: 400;
+  font-size: clamp(1.75rem, 6vw, 2.75rem);
+  letter-spacing: 0.03em;
+  margin-bottom: 1rem;
+}
+
+.hero__cta {
+  display: inline-block;
+  font-size: 0.7rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  padding-bottom: 4px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.85);
+  transition: opacity 0.25s ease;
+}
+
+.hero__cta:hover {
+  opacity: 0.65;
+}
+
+/* ---------- Footer ---------- */
+
+.site-footer {
+  padding: 28px 16px;
+  text-align: center;
+  font-size: 0.7rem;
+  letter-spacing: 0.06em;
+  color: #555;
+}
+
+/* ---------- Larger screens ---------- */
+
+@media (min-width: 768px) {
+  :root {
+    --nav-h: 84px;
+  }
+
+  .nav {
+    padding: 0 40px;
+  }
+
+  .nav__logo {
+    font-size: 1.15rem;
+  }
+
+  .nav__link {
+    font-size: 0.72rem;
+  }
+
+  .hero__content {
+    padding-bottom: clamp(64px, 12vh, 120px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
+}
