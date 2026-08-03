@@ -1,14 +1,18 @@
-// Toggle the nav from transparent-over-hero to solid once the page has
-// scrolled past the first section. Passive listener + rAF throttle keeps
+// Toggle the nav from transparent-over-hero to solid once it's about to
+// overlap non-hero content (the footer) rather than a fixed scroll
+// distance — so the nav stays transparent over every full-bleed hero
+// section, not just the first. Passive listener + rAF throttle keeps
 // this off the main-thread critical path.
 (() => {
   const nav = document.getElementById('nav');
-  if (!nav) return;
+  const main = document.querySelector('main');
+  if (!nav || !main) return;
 
   let ticking = false;
 
   const update = () => {
-    nav.classList.toggle('nav--solid', window.scrollY > window.innerHeight * 0.6);
+    const heroBottom = main.offsetHeight;
+    nav.classList.toggle('nav--solid', window.scrollY + nav.offsetHeight > heroBottom);
     ticking = false;
   };
 
