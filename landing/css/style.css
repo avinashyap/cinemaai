@@ -46,14 +46,8 @@ a {
   align-items: center;
   justify-content: space-between;
   padding: 0 16px;
-  color: #fff;
-  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.35), transparent);
-  transition: background-color 0.3s ease, color 0.3s ease, box-shadow 0.3s ease;
-}
-
-.nav--solid {
-  background: #fff;
   color: var(--ink);
+  background: var(--paper);
   box-shadow: 0 1px 0 rgba(0, 0, 0, 0.08);
 }
 
@@ -87,33 +81,23 @@ a {
   min-height: 100vh;
   min-height: 100svh;
   min-height: 100dvh;
-  overflow: hidden;
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: center;
+  background: var(--paper);
+  color: var(--ink);
 }
 
-.hero__img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: center;
-}
-
-.hero__scrim {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(to top, rgba(0, 0, 0, 0.6) 0%, rgba(0, 0, 0, 0) 45%);
+/* Second section inverts tone so the two full-screen panels read as
+   distinct beats while scrolling, without relying on photography. */
+.hero:nth-of-type(2) {
+  background: var(--ink);
+  color: var(--paper);
 }
 
 .hero__content {
-  position: relative;
-  z-index: 2;
   text-align: center;
-  color: #fff;
-  padding: 0 24px clamp(48px, 10vh, 96px);
+  padding: 0 24px;
 }
 
 .hero__content h1 {
@@ -129,12 +113,13 @@ a {
   letter-spacing: 0.12em;
   text-transform: uppercase;
   padding-bottom: 4px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.85);
+  border-bottom: 1px solid currentColor;
+  opacity: 0.75;
   transition: opacity 0.25s ease;
 }
 
 .hero__cta:hover {
-  opacity: 0.65;
+  opacity: 1;
 }
 
 /* ---------- Footer ---------- */
@@ -164,10 +149,6 @@ a {
 
   .nav__link {
     font-size: 0.72rem;
-  }
-
-  .hero__content {
-    padding-bottom: clamp(64px, 12vh, 120px);
   }
 }
 

@@ -4,22 +4,17 @@ Static, dependency-free (no build step, no framework) so it loads fast on
 mobile. Open `index.html` directly or serve the `landing/` folder from any
 static host.
 
-## Adding your hero images
+## No hero images, by design
 
-Drop two files into `landing/img/`:
+Both sections are currently plain full-screen color panels (light for
+Portfolio, inverted dark for About Us) with no photo — `landing/img/` still
+has `hero-portfolio.jpg` and `hero-about.jpg` from an earlier pass, but
+neither is referenced in `index.html` anymore.
 
-- `hero-portfolio.jpg` — top section, links to `/portfolio`
-- `hero-about.jpg` — second section, links to `/about`
-
-Tips for speed:
-- Export around 1800px on the long edge, compressed (`.jpg` or `.webp`,
-  under ~300KB each). Full-bleed hero images are the biggest thing on the
-  page, so their file size is what "fast" mostly comes down to here.
-- Portrait or square crops work best — the images are shown full-bleed with
-  `object-fit: cover`, so the center of the image is what stays visible on
-  narrow phone screens.
-- If you use `.webp` instead of `.jpg`, update the two `src` paths in
-  `index.html` to match.
+To bring a photo back into a section, add an `<img class="hero__img">`
+inside that `<section class="hero">` in `index.html` (see git history for
+the exact markup/CSS that was removed) and re-add the `.hero__img` /
+`.hero__scrim` rules to `css/style.css`.
 
 ## Editing links
 
